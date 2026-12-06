@@ -44,3 +44,6 @@ scratch/
 # OS generated files
 .DS_Store
 Thumbs.db
+
+# Locally uploaded student photos (runtime data)
+assets/student_photos/

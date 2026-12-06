@@ -20,6 +20,7 @@ from core.widgets import StatusBadge, CollapsibleNavGroup, SubNavButton, Collaps
 from modules.login import LoginView
 from modules.dashboard import DashboardView
 from modules.student_management import StudentManagementView
+from modules.id_card_module import IDCardView
 from modules.staff_management import StaffManagementView
 from modules.academic_management import AcademicManagementView
 from modules.finance_management import FinanceManagementView
@@ -179,6 +180,7 @@ class MainWindow(QMainWindow):
         sec_students.add_option("Directory & Archives", "👥", "studentModule:directory")
         sec_students.add_option("New Admission Form", "📝", "studentModule:admission")
         sec_students.add_option("Class Browser (1-10)", "🏫", "studentModule:classes")
+        sec_students.add_option("Student ID Cards", "🆔", "idCards")
         self.nav_layout.addWidget(sec_students)
         self.sidebar_sections["STUDENTS"] = sec_students
 
@@ -352,6 +354,8 @@ class MainWindow(QMainWindow):
             self.view_dashboard.refresh_data()
         if hasattr(self, "view_help") and hasattr(self.view_help, "refresh_data"):
             self.view_help.refresh_data()
+        if hasattr(self, "view_id_cards") and hasattr(self.view_id_cards, "refresh_branding"):
+            self.view_id_cards.refresh_branding()
 
     def get_standalone_btn_style(self, is_active: bool) -> str:
         if is_active:
@@ -395,6 +399,9 @@ class MainWindow(QMainWindow):
 
         self.view_students = StudentManagementView()
         self.content_stack.addWidget(self.view_students)
+
+        self.view_id_cards = IDCardView()
+        self.content_stack.addWidget(self.view_id_cards)
 
         self.view_staff = StaffManagementView()
         self.content_stack.addWidget(self.view_staff)
@@ -441,6 +448,7 @@ class MainWindow(QMainWindow):
             "studentModule:admission": "Students / New Admission Form",
             "studentModule:classes": "Students / Class Browser (1-10)",
             "studentModule:directory": "Students / Directory & Archives",
+            "idCards": "Students / Student ID Cards",
             "staffModule": "Faculty & Staff Directory",
             "staffModule:directory": "Faculty & Staff / Directory",
             "staffModule:register": "Faculty & Staff / Register Staff",
@@ -473,6 +481,7 @@ class MainWindow(QMainWindow):
             "login": self.view_login,
             "dashboard": self.view_dashboard,
             "studentModule": self.view_students,
+            "idCards": self.view_id_cards,
             "staffModule": self.view_staff,
             "academicModule": self.view_academic,
             "financeModule": self.view_finance,
