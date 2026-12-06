@@ -10,12 +10,12 @@ from PySide6.QtWidgets import (
     QScrollArea, QGridLayout, QStackedWidget, QTabWidget
 )
 from PySide6.QtGui import QFont, QColor
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QTimer
 import core.theme as theme
 import core.database as db
 from core.models import Staff
 from core.widgets import (
-    ModernCard, StatusBadge, PageHeader, ModernSearchBar,
+    ModernCard, StatusBadge, PageHeader, ModernSearchBar, PaginationBar,
     FormHeaderCard, FormSectionHeader, FormFieldGroup, MetricCard
 )
 from datetime import date, datetime
@@ -112,6 +112,9 @@ class StaffAdmissionForm(QWidget):
         self.father_name_input.setPlaceholderText("e.g. Abdul Ghafoor")
         grid1.addWidget(FormFieldGroup("Father / Guardian Name", self.father_name_input, required=False), 1, 1)
 
+        for col in range(2):
+            grid1.setColumnStretch(col, 1)
+
         sec1_lay.addLayout(grid1)
         lay.addWidget(sec1_card)
 
@@ -182,6 +185,9 @@ class StaffAdmissionForm(QWidget):
         self.date_input.setPlaceholderText("YYYY-MM-DD")
         grid2.addWidget(FormFieldGroup("Official Joining Date", self.date_input, required=False), 2, 1)
 
+        for col in range(2):
+            grid2.setColumnStretch(col, 1)
+
         sec2_lay.addLayout(grid2)
         lay.addWidget(sec2_card)
 
@@ -217,6 +223,9 @@ class StaffAdmissionForm(QWidget):
         self.notes_input.setFixedHeight(38)
         self.notes_input.setPlaceholderText("Residential address, qualifications, or administrative remarks")
         grid3.addWidget(FormFieldGroup("Residential Address & Remarks", self.notes_input, required=False), 1, 0, 1, 2)
+
+        for col in range(2):
+            grid3.setColumnStretch(col, 1)
 
         sec3_lay.addLayout(grid3)
         lay.addWidget(sec3_card)
@@ -285,7 +294,7 @@ class StaffAdmissionDialog(QDialog):
         title = f"Edit Faculty Record — {staff.get_full_name()} ({staff.staff_id})" if staff else "Register New Faculty / Staff Member"
         self.setWindowTitle(title)
         self.resize(850, 720)
-        self.setStyleSheet(f"background-color: {theme.BACKGROUND};")
+        theme.apply_page_background(self)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 12, 12, 12)
 
@@ -303,7 +312,7 @@ class StaffManagementView(QWidget):
         self.init_ui()
 
     def init_ui(self):
-        self.setStyleSheet(f"background-color: {theme.BACKGROUND};")
+        theme.apply_page_background(self)
         self.main_layout = QVBoxLayout(self)
         self.main_layout.setContentsMargins(0, 0, 0, 0)
         self.main_layout.setSpacing(0)
@@ -358,7 +367,11 @@ class StaffManagementView(QWidget):
         f_lay.setSpacing(14)
 
         self.search_input = ModernSearchBar("Search by ID, name, email, or designation...")
-        self.search_input.textChanged.connect(self.filter_staff)
+        self.search_input.textChanged.connect(self._schedule_staff_filter)
+        self._staff_search_timer = QTimer(self)
+        self._staff_search_timer.setSingleShot(True)
+        self._staff_search_timer.setInterval(220)
+        self._staff_search_timer.timeout.connect(self.filter_staff)
         f_lay.addWidget(self.search_input, 4)
 
         self.filter_type = QComboBox()
@@ -402,13 +415,17 @@ class StaffManagementView(QWidget):
         hdr.setSectionResizeMode(6, QHeaderView.Interactive)
         hdr.setSectionResizeMode(7, QHeaderView.Interactive)
         self.table.setColumnWidth(0, 90)
-        self.table.setColumnWidth(2, 130)
+        self.table.setColumnWidth(2, 170)
         self.table.setColumnWidth(3, 135)
         self.table.setColumnWidth(4, 125)
-        self.table.setColumnWidth(5, 110)
-        self.table.setColumnWidth(6, 115)
+        self.table.setColumnWidth(5, 140)
+        self.table.setColumnWidth(6, 125)
         self.table.setColumnWidth(7, 230)
         t_lay.addWidget(self.table)
+
+        self.staff_pager = PaginationBar(50, "staff members")
+        self.staff_pager.page_changed.connect(self._render_staff_page)
+        t_lay.addWidget(self.staff_pager)
 
         layout.addWidget(table_card)
 
@@ -422,10 +439,17 @@ class StaffManagementView(QWidget):
             self.refresh_data()
 
     def refresh_data(self):
+        if hasattr(self, "_staff_search_timer"):
+            self._staff_search_timer.stop()
         self.all_staff = db.get_all_staff()
         self.filter_staff()
 
+    def _schedule_staff_filter(self):
+        self._staff_search_timer.start()
+
     def filter_staff(self):
+        if hasattr(self, "_staff_search_timer"):
+            self._staff_search_timer.stop()
         query = self.search_input.text().strip().lower()
         sel_type = self.filter_type.currentText()
         sel_status = self.filter_status.currentText()
@@ -449,8 +473,21 @@ class StaffManagementView(QWidget):
             filtered.append(st)
 
         self.filtered_staff = filtered
-        self.table.setRowCount(len(filtered))
-        for row, st in enumerate(filtered):
+        self.staff_pager.reset()
+        self._render_staff_page()
+
+    def _render_staff_page(self, _page=None):
+        staff_list = getattr(self, "filtered_staff", [])
+        self.staff_pager.set_total(len(staff_list))
+        page_size = self.staff_pager.page_size
+        start = self.staff_pager.page * page_size
+        end = min(start + page_size, len(staff_list))
+        page_rows = staff_list[start:end]
+
+        self.table.setUpdatesEnabled(False)
+        self.table.setRowCount(0)
+        self.table.setRowCount(len(page_rows))
+        for row, st in enumerate(page_rows):
             self.table.setItem(row, 0, QTableWidgetItem(st.staff_id))
             self.table.setItem(row, 1, QTableWidgetItem(st.get_full_name()))
 
@@ -476,12 +513,14 @@ class StaffManagementView(QWidget):
             btns.append(btn_del)
 
             self.table.setCellWidget(row, 7, theme.create_cell_widget(*btns))
+        self.table.setUpdatesEnabled(True)
 
     def on_staff_table_cell_clicked(self, row: int, col: int):
         if col < 7:
             staff_list = getattr(self, "filtered_staff", [])
-            if 0 <= row < len(staff_list):
-                self.open_staff_profile(staff_list[row])
+            index = (self.staff_pager.page * self.staff_pager.page_size) + row
+            if 0 <= index < len(staff_list):
+                self.open_staff_profile(staff_list[index])
 
     def open_admission_form(self, staff: Optional[Staff] = None, return_view: str = "directory"):
         while self.form_container_lay.count():

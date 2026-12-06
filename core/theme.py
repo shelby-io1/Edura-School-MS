@@ -3,12 +3,13 @@ Theme and styling definitions for the School Management System using PySide6.
 Modern Slate & Indigo Enterprise Design System.
 """
 import os
+import re
 from PySide6.QtWidgets import (
     QPushButton, QLineEdit, QComboBox, QTextEdit, QFrame,
     QLabel, QTableWidget, QHeaderView, QWidget, QVBoxLayout, QHBoxLayout,
     QGraphicsDropShadowEffect
 )
-from PySide6.QtGui import QFont, QColor, QCursor, QIcon
+from PySide6.QtGui import QFont, QColor, QCursor, QIcon, QPalette
 from PySide6.QtCore import Qt
 
 # Icon Assets
@@ -64,6 +65,11 @@ QMainWindow {{
 QWidget {{
     font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Arial, sans-serif;
     color: {TEXT_PRIMARY};
+}}
+
+/* Labels must stay transparent; page backgrounds are painted on their root only. */
+QLabel {{
+    background: transparent;
 }}
 
 /* Clean Custom Scrollbars */
@@ -247,6 +253,52 @@ QProgressBar::chunk {{
 # Standard Typography
 FONT_FAMILY = "Segoe UI"
 
+
+def escape_mnemonics(text: str) -> str:
+    """Escape lone '&' characters so Qt buttons/tabs show them literally.
+
+    Qt treats '&' as a keyboard-mnemonic marker in QPushButton/QTabBar text.
+    A single '&' followed by a space is rendered as an underlined space, which
+    looks like a stray underscore (e.g. 'FINANCE _ACCOUNTS'). Existing '&&'
+    escapes are left untouched.
+    """
+    return re.sub(r"(?<!&)&(?!&)", "&&", text)
+
+
+def apply_page_background(widget: QWidget, color: str = BACKGROUND) -> None:
+    """Paint a page background without leaking it into every child widget.
+
+    Calling ``widget.setStyleSheet("background-color: ...")`` makes Qt apply
+    that colour to all descendants, which paints grey boxes behind labels and
+    inputs. Scoping the rule to the page root keeps child backgrounds intact.
+    """
+    widget.setObjectName("appPageRoot")
+    # Custom QWidget subclasses need this flag before a QSS background is painted.
+    widget.setAttribute(Qt.WA_StyledBackground, True)
+    widget.setStyleSheet(f"QWidget#appPageRoot {{ background-color: {color}; }}")
+
+
+def create_light_palette() -> QPalette:
+    """Return a fixed light palette so Windows dark mode cannot leak into scroll
+    areas, viewports and other widgets that bypass the QSS theme."""
+    palette = QPalette()
+    palette.setColor(QPalette.Window, QColor(BACKGROUND))
+    palette.setColor(QPalette.WindowText, QColor(TEXT_PRIMARY))
+    palette.setColor(QPalette.Base, QColor(SURFACE))
+    palette.setColor(QPalette.AlternateBase, QColor("#FAFAFA"))
+    palette.setColor(QPalette.Text, QColor(TEXT_PRIMARY))
+    palette.setColor(QPalette.Button, QColor(SURFACE))
+    palette.setColor(QPalette.ButtonText, QColor(TEXT_PRIMARY))
+    palette.setColor(QPalette.BrightText, QColor("#FFFFFF"))
+    palette.setColor(QPalette.Highlight, QColor(PRIMARY))
+    palette.setColor(QPalette.HighlightedText, QColor("#FFFFFF"))
+    palette.setColor(QPalette.ToolTipBase, QColor(SURFACE))
+    palette.setColor(QPalette.ToolTipText, QColor(TEXT_PRIMARY))
+    palette.setColor(QPalette.PlaceholderText, QColor(TEXT_TERTIARY))
+    palette.setColor(QPalette.Disabled, QPalette.Text, QColor(TEXT_TERTIARY))
+    palette.setColor(QPalette.Disabled, QPalette.ButtonText, QColor(TEXT_TERTIARY))
+    return palette
+
 def font_title():
     f = QFont(FONT_FAMILY, 20)
     f.setBold(True)
@@ -302,7 +354,7 @@ def create_card_frame(shadow: bool = True) -> QFrame:
 
 # Modern Button Helpers
 def create_primary_button(text: str) -> QPushButton:
-    btn = QPushButton(text)
+    btn = QPushButton(escape_mnemonics(text))
     btn.setCursor(QCursor(Qt.PointingHandCursor))
     btn.setFont(font_bold())
     btn.setStyleSheet(f"""
@@ -326,7 +378,7 @@ def create_primary_button(text: str) -> QPushButton:
 
 
 def create_secondary_button(text: str) -> QPushButton:
-    btn = QPushButton(text)
+    btn = QPushButton(escape_mnemonics(text))
     btn.setCursor(QCursor(Qt.PointingHandCursor))
     btn.setFont(font_bold())
     btn.setStyleSheet(f"""
@@ -347,7 +399,7 @@ def create_secondary_button(text: str) -> QPushButton:
 
 
 def create_danger_button(text: str) -> QPushButton:
-    btn = QPushButton(text)
+    btn = QPushButton(escape_mnemonics(text))
     btn.setCursor(QCursor(Qt.PointingHandCursor))
     btn.setFont(font_bold())
     btn.setStyleSheet(f"""
@@ -368,7 +420,7 @@ def create_danger_button(text: str) -> QPushButton:
 
 
 def create_outline_button(text: str) -> QPushButton:
-    btn = QPushButton(text)
+    btn = QPushButton(escape_mnemonics(text))
     btn.setCursor(QCursor(Qt.PointingHandCursor))
     btn.setFont(font_bold())
     btn.setStyleSheet(f"""
@@ -389,12 +441,17 @@ def create_outline_button(text: str) -> QPushButton:
         QPushButton:pressed {{
             background-color: #F1F5F9;
         }}
+        QPushButton:disabled {{
+            background-color: #F8FAFC;
+            border-color: #E2E8F0;
+            color: #94A3B8;
+        }}
     """)
     return btn
 
 
 def create_danger_outline_button(text: str) -> QPushButton:
-    btn = QPushButton(text)
+    btn = QPushButton(escape_mnemonics(text))
     btn.setCursor(QCursor(Qt.PointingHandCursor))
     btn.setFont(font_bold())
     btn.setStyleSheet(f"""
@@ -416,7 +473,7 @@ def create_danger_outline_button(text: str) -> QPushButton:
 
 
 def create_ghost_button(text: str) -> QPushButton:
-    btn = QPushButton(text)
+    btn = QPushButton(escape_mnemonics(text))
     btn.setCursor(QCursor(Qt.PointingHandCursor))
     btn.setFont(font_bold())
     btn.setStyleSheet(f"""
@@ -449,7 +506,7 @@ def create_back_button(callback) -> QWidget:
 
 def create_table_button(text: str, variant: str = "primary") -> QPushButton:
     """Compact button specifically styled for table cells to avoid clipping."""
-    btn = QPushButton(text)
+    btn = QPushButton(escape_mnemonics(text))
     btn.setCursor(QCursor(Qt.PointingHandCursor))
     btn.setFixedHeight(28)
     if variant == "primary":
@@ -481,7 +538,8 @@ def create_table_button(text: str, variant: str = "primary") -> QPushButton:
     return btn
 
 
-def format_table(table: QTableWidget, row_height: int = 46):
+def format_table(table: QTableWidget, row_height: int = 46,
+                 header_alignment=Qt.AlignLeft | Qt.AlignVCenter):
     """Applies standardized enterprise styling and row height to any QTableWidget."""
     table.verticalHeader().setVisible(False)
     table.verticalHeader().setDefaultSectionSize(row_height)
@@ -492,7 +550,7 @@ def format_table(table: QTableWidget, row_height: int = 46):
     table.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
     table.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
     table.horizontalHeader().setHighlightSections(False)
-    table.horizontalHeader().setDefaultAlignment(Qt.AlignCenter)
+    table.horizontalHeader().setDefaultAlignment(header_alignment)
 
 
 def create_cell_widget(*widgets, spacing: int = 6) -> QWidget:

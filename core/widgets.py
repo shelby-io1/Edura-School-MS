@@ -38,8 +38,9 @@ class StatusBadge(QLabel):
         "primary": (theme.PRIMARY, theme.PRIMARY_LIGHT, "#C7D2FE"),
     }
 
-    def __init__(self, text: str, variant: str = "neutral", parent=None):
+    def __init__(self, text: str, variant: str = "neutral", parent=None, compact: bool = False):
         super().__init__(text, parent)
+        self.compact = compact
         self.setAlignment(Qt.AlignCenter)
         self.setFont(theme.font_small())
         self.setFixedHeight(24)
@@ -47,39 +48,42 @@ class StatusBadge(QLabel):
 
     def set_variant(self, variant: str):
         color, bg, border = self.VARIANT_STYLES.get(variant, self.VARIANT_STYLES["neutral"])
+        padding = "1px 4px" if self.compact else "2px 10px"
+        font_size = "10px" if self.compact else "11px"
         self.setStyleSheet(f"""
             QLabel {{
                 background-color: {bg};
                 color: {color};
                 border: 1px solid {border};
                 border-radius: 8px;
-                padding: 2px 10px;
+                padding: {padding};
                 font-weight: 700;
-                font-size: 11px;
+                font-size: {font_size};
             }}
         """)
 
     @classmethod
-    def from_status(cls, status: str, parent=None):
+    def from_status(cls, status: str, parent=None, compact: bool = False):
         s = status.strip().upper()
         if s in ("ENROLLED", "PRESENT", "ACTIVE", "PAID", "DISBURSED", "PASSED"):
-            return cls(status, "success", parent)
+            return cls(status, "success", parent, compact)
         elif s in ("ABSENT", "TERMINATED", "OVERDUE", "FAILED", "HIGH"):
-            return cls(status, "danger", parent)
+            return cls(status, "danger", parent, compact)
         elif s in ("LEAVE", "LATE", "PENDING", "MEDIUM"):
-            return cls(status, "warning", parent)
+            return cls(status, "warning", parent, compact)
         elif s in ("TEACHING STAFF", "LOW"):
-            return cls(status, "info", parent)
-        return cls(status, "neutral", parent)
+            return cls(status, "info", parent, compact)
+        return cls(status, "neutral", parent, compact)
 
 
 class MetricCard(ModernCard):
     """Modern KPI metric widget with icon badge, bold stat number, and subtitle."""
     def __init__(self, title: str, value: str, icon_str: str, color_hex: str, bg_hex: str, trend_str: str = "", parent=None):
         super().__init__(parent)
-        self.setFixedHeight(90)
+        # Let the card grow with font metrics instead of clipping at high DPI.
+        self.setMinimumHeight(100)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setContentsMargins(20, 14, 20, 14)
         lay.setSpacing(16)
 
         # Left: Icon inside rounded pastel pill
@@ -106,18 +110,18 @@ class MetricCard(ModernCard):
 
         lbl_title = QLabel(title)
         lbl_title.setFont(theme.font_small())
-        lbl_title.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px;")
+        lbl_title.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; font-weight: 600; background: transparent; text-transform: uppercase; letter-spacing: 0.5px;")
         text_lay.addWidget(lbl_title)
 
         self.lbl_value = QLabel(value)
         self.lbl_value.setFont(theme.font_title())
-        self.lbl_value.setStyleSheet(f"color: {theme.TEXT_PRIMARY}; font-weight: 800;")
+        self.lbl_value.setStyleSheet(f"color: {theme.TEXT_PRIMARY}; font-weight: 800; background: transparent;")
         text_lay.addWidget(self.lbl_value)
 
         if trend_str:
             lbl_trend = QLabel(trend_str)
             lbl_trend.setFont(theme.font_small())
-            lbl_trend.setStyleSheet(f"color: {theme.SECONDARY_DARK}; font-weight: 600;")
+            lbl_trend.setStyleSheet(f"color: {theme.SECONDARY_DARK}; font-weight: 600; background: transparent;")
             text_lay.addWidget(lbl_trend)
 
         lay.addLayout(text_lay)
@@ -159,66 +163,145 @@ class PageHeader(QWidget):
         self.grid.setContentsMargins(0, 0, 0, 10)
         self.grid.setSpacing(0)
 
-        # Left spacer container to mirror and balance right actions
-        self.left_box = QWidget()
-        self.left_box_layout = QHBoxLayout(self.left_box)
-        self.left_box_layout.setContentsMargins(0, 0, 0, 0)
-        self.grid.addWidget(self.left_box, 0, 0, Qt.AlignLeft | Qt.AlignVCenter)
-
         # Center Title Box
         title_box = QVBoxLayout()
         title_box.setSpacing(4)
         title_box.setAlignment(Qt.AlignCenter)
+        self.title_box = title_box
 
         self.lbl_title = QLabel(title)
         self.lbl_title.setFont(theme.font_title())
-        self.lbl_title.setStyleSheet(f"color: {theme.TEXT_PRIMARY}; font-weight: 800;")
+        self.lbl_title.setStyleSheet(f"color: {theme.TEXT_PRIMARY}; font-weight: 800; background: transparent;")
         self.lbl_title.setAlignment(Qt.AlignCenter)
         title_box.addWidget(self.lbl_title)
 
         if subtitle:
             self.lbl_sub = QLabel(subtitle)
             self.lbl_sub.setFont(theme.font_regular())
-            self.lbl_sub.setStyleSheet(f"color: {theme.TEXT_SECONDARY};")
+            self.lbl_sub.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; background: transparent;")
             self.lbl_sub.setAlignment(Qt.AlignCenter)
             title_box.addWidget(self.lbl_sub)
         else:
             self.lbl_sub = None
 
-        self.grid.addLayout(title_box, 0, 1, Qt.AlignCenter)
+        # Title and actions share one overlay cell: the title stays centred on the
+        # page while long action buttons keep their natural width instead of
+        # squeezing (and clipping) the header.
+        self.grid.addLayout(title_box, 0, 0, Qt.AlignCenter)
 
         # Right Actions Box
         self.actions_widget = QWidget()
         self.actions_layout = QHBoxLayout(self.actions_widget)
         self.actions_layout.setContentsMargins(0, 0, 0, 0)
         self.actions_layout.setSpacing(10)
-        self.grid.addWidget(self.actions_widget, 0, 2, Qt.AlignRight | Qt.AlignVCenter)
-
-        self.grid.setColumnStretch(0, 1)
-        self.grid.setColumnStretch(1, 2)
-        self.grid.setColumnStretch(2, 1)
+        self.grid.addWidget(self.actions_widget, 0, 0, Qt.AlignRight | Qt.AlignVCenter)
+        self._actions_row = 0
 
     def add_action(self, button: QWidget):
         self.actions_layout.addWidget(button)
-        self._sync_balance()
+        self._relayout_actions()
 
-    def _sync_balance(self):
-        w = self.actions_widget.sizeHint().width()
-        self.left_box.setFixedWidth(w)
+    def _relayout_actions(self):
+        if self.actions_layout.count() == 0 or self.width() <= 0:
+            return
+        title_width = self.title_box.sizeHint().width()
+        actions_width = self.actions_widget.sizeHint().width()
+        # Keep breathing room between a centred title and the right-hand actions.
+        needs_own_row = title_width + (2 * actions_width) + 24 > self.width()
+        target_row = 1 if needs_own_row else 0
+        if target_row == self._actions_row:
+            return
+        self._actions_row = target_row
+        self.grid.removeWidget(self.actions_widget)
+        alignment = Qt.AlignRight | Qt.AlignVCenter
+        if target_row == 0:
+            self.grid.addWidget(self.actions_widget, 0, 0, alignment)
+        else:
+            self.grid.addWidget(self.actions_widget, 1, 0, alignment)
+            self.grid.setVerticalSpacing(8)
+        self.updateGeometry()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._sync_balance()
+        self._relayout_actions()
 
-    def showEvent(self, event):
-        super().showEvent(event)
-        self._sync_balance()
+
+class PaginationBar(QWidget):
+    """Consistent paging footer used by all directory/roster tables."""
+
+    page_changed = Signal(int)
+
+    def __init__(self, page_size: int = 50, item_label: str = "records", parent=None):
+        super().__init__(parent)
+        self.page_size = max(1, page_size)
+        self.item_label = item_label
+        self._page = 0
+        self._total = 0
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(4, 6, 4, 0)
+        lay.setSpacing(10)
+
+        self.info_lbl = QLabel("")
+        self.info_lbl.setFont(theme.font_small())
+        self.info_lbl.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; background: transparent;")
+        lay.addWidget(self.info_lbl)
+        lay.addStretch()
+
+        self.btn_prev = theme.create_outline_button("← Previous")
+        self.btn_prev.setFixedHeight(32)
+        self.btn_prev.clicked.connect(lambda: self._step(-1))
+        lay.addWidget(self.btn_prev)
+
+        self.btn_next = theme.create_outline_button("Next →")
+        self.btn_next.setFixedHeight(32)
+        self.btn_next.clicked.connect(lambda: self._step(1))
+        lay.addWidget(self.btn_next)
+
+        self._refresh()
+
+    @property
+    def page(self) -> int:
+        return self._page
+
+    @property
+    def page_count(self) -> int:
+        return max(1, (self._total + self.page_size - 1) // self.page_size)
+
+    def reset(self):
+        self._page = 0
+        self._refresh()
+
+    def set_total(self, total: int):
+        self._total = max(0, int(total))
+        self._page = min(self._page, self.page_count - 1)
+        self._refresh()
+
+    def _step(self, delta: int):
+        target = max(0, min(self._page + delta, self.page_count - 1))
+        if target == self._page:
+            return
+        self._page = target
+        self._refresh()
+        self.page_changed.emit(self._page)
+
+    def _refresh(self):
+        if self._total <= 0:
+            self.info_lbl.setText(f"No {self.item_label} found")
+        else:
+            start = self._page * self.page_size + 1
+            end = min((self._page + 1) * self.page_size, self._total)
+            self.info_lbl.setText(
+                f"Showing {start:,}–{end:,} of {self._total:,} {self.item_label}"
+            )
+        self.btn_prev.setEnabled(self._page > 0)
+        self.btn_next.setEnabled(self._page + 1 < self.page_count)
 
 
 class SubNavButton(QPushButton):
     """Indented sub-module button with active indicator border."""
     def __init__(self, text: str, target_route: str, callback=None, parent=None):
-        super().__init__(text, parent)
+        super().__init__(theme.escape_mnemonics(text), parent)
         self.target_route = target_route
         self.setFont(theme.font_small())
         self.setCursor(QCursor(Qt.PointingHandCursor))
@@ -303,7 +386,7 @@ class CollapsibleNavGroup(QWidget):
 
     def update_header_text(self):
         arrow = "▾" if self.is_expanded else "▸"
-        self.header_btn.setText(f"  {self.icon}   {self.title}   {arrow}")
+        self.header_btn.setText(f"  {self.icon}   {theme.escape_mnemonics(self.title)}   {arrow}")
 
     def set_header_active(self, is_active: bool):
         if is_active:
@@ -400,9 +483,9 @@ class CollapsibleNavSection(QWidget):
     def update_header_text(self):
         if self.collapsible:
             arrow = "▾" if self.is_expanded else "▸"
-            self.header_btn.setText(f"{self.title_text}   {arrow}")
+            self.header_btn.setText(f"{theme.escape_mnemonics(self.title_text)}   {arrow}")
         else:
-            self.header_btn.setText(self.title_text)
+            self.header_btn.setText(theme.escape_mnemonics(self.title_text))
 
     def toggle_expanded(self):
         self.set_expanded(not self.is_expanded)
@@ -413,7 +496,7 @@ class CollapsibleNavSection(QWidget):
         self.options_container.setVisible(expanded)
 
     def add_option(self, label: str, icon: str, route: str) -> QPushButton:
-        btn = QPushButton(f"  {icon}   {label}")
+        btn = QPushButton(f"  {icon}   {theme.escape_mnemonics(label)}")
         btn.setFont(theme.font_regular())
         btn.setCursor(QCursor(Qt.PointingHandCursor))
         btn.setFixedHeight(36)
@@ -495,12 +578,12 @@ class FormHeaderCard(ModernCard):
         t_lay.setSpacing(3)
         self.title_lbl = QLabel(title)
         self.title_lbl.setFont(theme.font_title())
-        self.title_lbl.setStyleSheet(f"color: {theme.TEXT_PRIMARY}; font-weight: 800; font-size: 18px;")
+        self.title_lbl.setStyleSheet(f"color: {theme.TEXT_PRIMARY}; font-weight: 800; font-size: 18px; background: transparent;")
         t_lay.addWidget(self.title_lbl)
 
         self.sub_lbl = QLabel(subtitle)
         self.sub_lbl.setFont(theme.font_small())
-        self.sub_lbl.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; font-size: 12px;")
+        self.sub_lbl.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; font-size: 12px; background: transparent;")
         self.sub_lbl.setWordWrap(True)
         t_lay.addWidget(self.sub_lbl)
         lay.addLayout(t_lay, 1)
@@ -531,13 +614,13 @@ class FormSectionHeader(QWidget):
 
         title_lbl = QLabel(title)
         title_lbl.setFont(theme.font_h2())
-        title_lbl.setStyleSheet(f"color: {theme.TEXT_PRIMARY}; font-weight: 700; font-size: 14px;")
+        title_lbl.setStyleSheet(f"color: {theme.TEXT_PRIMARY}; font-weight: 700; font-size: 14px; background: transparent;")
         top_row.addWidget(title_lbl)
 
         if subtitle:
             sub_lbl = QLabel(f"— {subtitle}")
             sub_lbl.setFont(theme.font_small())
-            sub_lbl.setStyleSheet(f"color: {theme.TEXT_SECONDARY};")
+            sub_lbl.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; background: transparent;")
             top_row.addWidget(sub_lbl)
 
         top_row.addStretch()
@@ -567,7 +650,7 @@ class FormFieldGroup(QWidget):
         else:
             lbl.setText(label_text)
         lbl.setTextFormat(Qt.RichText)
-        lbl.setStyleSheet(f"color: {theme.TEXT_PRIMARY}; font-size: 12px; font-weight: 600;")
+        lbl.setStyleSheet(f"color: {theme.TEXT_PRIMARY}; font-size: 12px; font-weight: 600; background: transparent;")
         lay.addWidget(lbl)
 
         lay.addWidget(input_widget)
@@ -575,7 +658,7 @@ class FormFieldGroup(QWidget):
         if helper_text:
             h_lbl = QLabel(helper_text)
             h_lbl.setFont(theme.font_small())
-            h_lbl.setStyleSheet(f"color: {theme.TEXT_TERTIARY}; font-size: 11px;")
+            h_lbl.setStyleSheet(f"color: {theme.TEXT_TERTIARY}; font-size: 11px; background: transparent;")
             lay.addWidget(h_lbl)
 
 

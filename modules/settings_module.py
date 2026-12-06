@@ -24,7 +24,7 @@ class SettingsView(QWidget):
         self.load_settings()
 
     def init_ui(self):
-        self.setStyleSheet(f"background-color: {theme.BACKGROUND};")
+        theme.apply_page_background(self)
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")

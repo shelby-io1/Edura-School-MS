@@ -24,7 +24,7 @@ class FinanceManagementView(QWidget):
         self.init_ui()
 
     def init_ui(self):
-        self.setStyleSheet(f"background-color: {theme.BACKGROUND};")
+        theme.apply_page_background(self)
         self.main_lay = QVBoxLayout(self)
         self.main_lay.setContentsMargins(0, 0, 0, 0)
 
@@ -197,9 +197,9 @@ class FinanceManagementView(QWidget):
         l_hdr.setSectionResizeMode(4, QHeaderView.Interactive)
         l_hdr.setSectionResizeMode(5, QHeaderView.Interactive)
         self.ledger_table.setColumnWidth(0, 125)
-        self.ledger_table.setColumnWidth(2, 150)
-        self.ledger_table.setColumnWidth(3, 130)
-        self.ledger_table.setColumnWidth(4, 120)
+        self.ledger_table.setColumnWidth(2, 160)
+        self.ledger_table.setColumnWidth(3, 155)
+        self.ledger_table.setColumnWidth(4, 135)
         self.ledger_table.setColumnWidth(5, 140)
         t_lay.addWidget(self.ledger_table)
 
@@ -363,8 +363,8 @@ class FinanceManagementView(QWidget):
         p_hdr.setSectionResizeMode(5, QHeaderView.Interactive)
         self.payroll_table.setColumnWidth(0, 90)
         self.payroll_table.setColumnWidth(2, 130)
-        self.payroll_table.setColumnWidth(3, 120)
-        self.payroll_table.setColumnWidth(4, 140)
+        self.payroll_table.setColumnWidth(3, 125)
+        self.payroll_table.setColumnWidth(4, 185)
         self.payroll_table.setColumnWidth(5, 125)
         t_lay.addWidget(self.payroll_table)
 

@@ -24,7 +24,7 @@ class AttendanceView(QWidget):
         self.init_ui()
 
     def init_ui(self):
-        self.setStyleSheet(f"background-color: {theme.BACKGROUND};")
+        theme.apply_page_background(self)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(32, 24, 32, 24)
         layout.setSpacing(18)

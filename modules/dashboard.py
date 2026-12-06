@@ -22,7 +22,7 @@ class DashboardView(QWidget):
         self.init_ui()
 
     def init_ui(self):
-        self.setStyleSheet(f"background-color: {theme.BACKGROUND};")
+        theme.apply_page_background(self)
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
@@ -101,6 +101,10 @@ class DashboardView(QWidget):
         btn_timetable.clicked.connect(lambda: self.navigate_requested.emit("academicModule:timetable"))
         actions_lay.addWidget(btn_timetable)
 
+        # Uniform button heights keep the quick-action strip visually even.
+        for action_btn in (btn_add_student, btn_attendance, btn_finance, btn_quizzes, btn_timetable):
+            action_btn.setFixedHeight(38)
+
         actions_lay.addStretch()
         main_layout.addWidget(actions_card)
 
@@ -129,12 +133,13 @@ class DashboardView(QWidget):
         self.class_table = QTableWidget(10, 3)
         self.class_table.setHorizontalHeaderLabels(["Class Grade", "Enrolled Students", "Status"])
         theme.format_table(self.class_table, 42)
+        self.class_table.horizontalHeaderItem(2).setTextAlignment(Qt.AlignCenter)
         self.class_table.setEditTriggers(QTableWidget.NoEditTriggers)
         cl_hdr = self.class_table.horizontalHeader()
         cl_hdr.setSectionResizeMode(0, QHeaderView.Interactive)
         cl_hdr.setSectionResizeMode(1, QHeaderView.Stretch)
         cl_hdr.setSectionResizeMode(2, QHeaderView.Interactive)
-        self.class_table.setColumnWidth(0, 110)
+        self.class_table.setColumnWidth(0, 120)
         self.class_table.setColumnWidth(2, 115)
         self.class_table.setMinimumHeight(340)
         class_layout.addWidget(self.class_table)
@@ -162,6 +167,7 @@ class DashboardView(QWidget):
         self.reminders_table = QTableWidget(0, 3)
         self.reminders_table.setHorizontalHeaderLabels(["Task Title", "Deadline", "Priority"])
         theme.format_table(self.reminders_table, 42)
+        self.reminders_table.horizontalHeaderItem(2).setTextAlignment(Qt.AlignCenter)
         self.reminders_table.setEditTriggers(QTableWidget.NoEditTriggers)
         rm_hdr = self.reminders_table.horizontalHeader()
         rm_hdr.setSectionResizeMode(0, QHeaderView.Stretch)

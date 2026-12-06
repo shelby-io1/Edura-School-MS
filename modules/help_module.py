@@ -21,7 +21,7 @@ class HelpView(QWidget):
         self.init_ui()
 
     def init_ui(self):
-        self.setStyleSheet(f"background-color: {theme.BACKGROUND};")
+        theme.apply_page_background(self)
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
@@ -61,6 +61,7 @@ class HelpView(QWidget):
             "• <b>Classroom Suite:</b> Daily attendance registers, continuous quizzes, homework assignments, reminders board, and term report cards."
         )
         c1_text.setFont(theme.font_regular())
+        c1_text.setWordWrap(True)
         c1_lay.addWidget(c1_text)
         lay.addWidget(c1)
 
@@ -85,6 +86,7 @@ class HelpView(QWidget):
             "To back up your institution data, simply copy <code>school.db</code> to external storage."
         )
         c2_text.setFont(theme.font_regular())
+        c2_text.setWordWrap(True)
         c2_lay.addWidget(c2_text)
         lay.addWidget(c2)
 
@@ -105,6 +107,7 @@ class HelpView(QWidget):
 
         self.c3_text = QLabel()
         self.c3_text.setFont(theme.font_regular())
+        self.c3_text.setWordWrap(True)
         c3_lay.addWidget(self.c3_text)
         self.refresh_data()
         lay.addWidget(c3)

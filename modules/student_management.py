@@ -10,12 +10,12 @@ from PySide6.QtWidgets import (
     QScrollArea, QGridLayout, QTabWidget
 )
 from PySide6.QtGui import QFont, QColor
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QTimer
 import core.theme as theme
 import core.database as db
 from core.models import Student
 from core.widgets import (
-    ModernCard, StatusBadge, PageHeader, ModernSearchBar,
+    ModernCard, StatusBadge, PageHeader, ModernSearchBar, PaginationBar,
     FormHeaderCard, FormSectionHeader, FormFieldGroup, MetricCard
 )
 from datetime import date, datetime
@@ -152,6 +152,9 @@ class StudentAdmissionForm(QWidget):
                 self.status_combo.setCurrentIndex(idx)
         grid1.addWidget(FormFieldGroup("Enrollment Status", self.status_combo, required=True), 2, 2)
 
+        for col in range(3):
+            grid1.setColumnStretch(col, 1)
+
         sec1_lay.addLayout(grid1)
         lay.addWidget(sec1_card)
 
@@ -191,6 +194,9 @@ class StudentAdmissionForm(QWidget):
         self.prev_inst_input.setFixedHeight(38)
         self.prev_inst_input.setPlaceholderText("Previous school, academy, or preschool attended")
         grid2.addWidget(FormFieldGroup("Previous Institution Attended", self.prev_inst_input, required=False), 1, 0, 1, 2)
+
+        for col in range(2):
+            grid2.setColumnStretch(col, 1)
 
         sec2_lay.addLayout(grid2)
         lay.addWidget(sec2_card)
@@ -233,6 +239,9 @@ class StudentAdmissionForm(QWidget):
         self.notes_input.setFixedHeight(38)
         self.notes_input.setPlaceholderText("Special concessions, medical alerts, or administrative remarks")
         grid3.addWidget(FormFieldGroup("Administrative & Medical Notes", self.notes_input, required=False), 2, 0, 1, 2)
+
+        for col in range(2):
+            grid3.setColumnStretch(col, 1)
 
         sec3_lay.addLayout(grid3)
         lay.addWidget(sec3_card)
@@ -349,7 +358,7 @@ class StudentEditDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(f"Edit Student Record — #{student.admission_no} {student.get_full_name()}")
         self.resize(880, 720)
-        self.setStyleSheet(f"background-color: {theme.BACKGROUND};")
+        theme.apply_page_background(self)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 12, 12, 12)
 
@@ -361,13 +370,14 @@ class StudentEditDialog(QDialog):
 
 class StudentManagementView(QWidget):
     back_requested = Signal()
+    DIRECTORY_PAGE_SIZE = 50
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.init_ui()
 
     def init_ui(self):
-        self.setStyleSheet(f"background-color: {theme.BACKGROUND};")
+        theme.apply_page_background(self)
         self.main_layout = QVBoxLayout(self)
         self.main_layout.setContentsMargins(0, 0, 0, 0)
 
@@ -623,6 +633,21 @@ class StudentManagementView(QWidget):
 
         layout.addWidget(self.class_header)
 
+        filter_card = ModernCard()
+        f_lay = QHBoxLayout(filter_card)
+        f_lay.setContentsMargins(18, 12, 18, 12)
+        f_lay.setSpacing(14)
+
+        self.class_search = ModernSearchBar("Search this class by name, admission #, or contact...")
+        self.class_search.textChanged.connect(self._schedule_class_filter)
+        self._class_search_timer = QTimer(self)
+        self._class_search_timer.setSingleShot(True)
+        self._class_search_timer.setInterval(220)
+        self._class_search_timer.timeout.connect(self.filter_class_students)
+        f_lay.addWidget(self.class_search, 1)
+
+        layout.addWidget(filter_card)
+
         card = ModernCard()
         card_lay = QVBoxLayout(card)
         card_lay.setContentsMargins(16, 16, 16, 16)
@@ -650,17 +675,62 @@ class StudentManagementView(QWidget):
         self.class_table.setColumnWidth(6, 165)
         card_lay.addWidget(self.class_table)
 
+        self.class_pager = PaginationBar(self.DIRECTORY_PAGE_SIZE, "students")
+        self.class_pager.page_changed.connect(self._render_class_page)
+        card_lay.addWidget(self.class_pager)
+
         layout.addWidget(card)
         return widget
 
     def open_class_roster(self, class_name: str):
+        if hasattr(self, "_class_search_timer"):
+            self._class_search_timer.stop()
         self.current_roster_class = class_name
         self.class_header.lbl_title.setText(f"Class {class_name} Student Roster")
         students = [s for s in db.get_all_students() if s.class_name == class_name]
         self.current_class_students = students
+        self.class_search.setText("")
+        self.filter_class_students()
+        self.sub_stack.setCurrentIndex(3)
 
-        self.class_table.setRowCount(len(students))
-        for row, s in enumerate(students):
+    def _schedule_class_filter(self):
+        self._class_search_timer.start()
+
+    def filter_class_students(self):
+        if hasattr(self, "_class_search_timer"):
+            self._class_search_timer.stop()
+        query = self.class_search.text().strip().lower()
+
+        filtered = []
+        for s in getattr(self, "current_class_students", []):
+            if query:
+                match = (
+                    query in s.admission_no.lower() or
+                    query in s.get_full_name().lower() or
+                    query in s.father_name.lower() or
+                    query in s.cnic.lower() or
+                    query in s.contact.lower()
+                )
+                if not match:
+                    continue
+            filtered.append(s)
+
+        self.filtered_class_students = filtered
+        self.class_pager.reset()
+        self._render_class_page()
+
+    def _render_class_page(self, _page=None):
+        students = getattr(self, "filtered_class_students", [])
+        self.class_pager.set_total(len(students))
+        page_size = self.class_pager.page_size
+        start = self.class_pager.page * page_size
+        end = min(start + page_size, len(students))
+        page_rows = students[start:end]
+
+        self.class_table.setUpdatesEnabled(False)
+        self.class_table.setRowCount(0)
+        self.class_table.setRowCount(len(page_rows))
+        for row, s in enumerate(page_rows):
             item_adm = QTableWidgetItem(s.admission_no)
             item_adm.setTextAlignment(Qt.AlignCenter)
             self.class_table.setItem(row, 0, item_adm)
@@ -679,14 +749,14 @@ class StudentManagementView(QWidget):
             btn_del.clicked.connect(lambda _, adm=s.admission_no: self.delete_student(adm))
 
             self.class_table.setCellWidget(row, 6, theme.create_cell_widget(btn_edit, btn_del))
-
-        self.sub_stack.setCurrentIndex(3)
+        self.class_table.setUpdatesEnabled(True)
 
     def on_class_table_cell_clicked(self, row: int, col: int):
         if col < 6:
-            students = getattr(self, "current_class_students", [])
-            if 0 <= row < len(students):
-                self.open_student_profile(students[row], return_view="class_students")
+            students = getattr(self, "filtered_class_students", [])
+            index = (self.class_pager.page * self.class_pager.page_size) + row
+            if 0 <= index < len(students):
+                self.open_student_profile(students[index], return_view="class_students")
 
     def generate_bulk_fee_challans(self):
         cls = getattr(self, "current_roster_class", "1")
@@ -717,7 +787,11 @@ class StudentManagementView(QWidget):
         f_lay.setSpacing(14)
 
         self.search_input = ModernSearchBar("Search by name, admission #, CNIC, or contact...")
-        self.search_input.textChanged.connect(self.filter_students)
+        self.search_input.textChanged.connect(self._schedule_directory_filter)
+        self._dir_search_timer = QTimer(self)
+        self._dir_search_timer.setSingleShot(True)
+        self._dir_search_timer.setInterval(220)
+        self._dir_search_timer.timeout.connect(self.filter_students)
         f_lay.addWidget(self.search_input, 4)
 
         self.filter_class = QComboBox()
@@ -760,15 +834,26 @@ class StudentManagementView(QWidget):
         self.dir_table.setColumnWidth(6, 165)
         t_lay.addWidget(self.dir_table)
 
+        self.dir_pager = PaginationBar(self.DIRECTORY_PAGE_SIZE, "students")
+        self.dir_pager.page_changed.connect(self._render_directory_page)
+        t_lay.addWidget(self.dir_pager)
+
         layout.addWidget(table_card)
         return widget
 
     def open_directory(self):
+        if hasattr(self, "_dir_search_timer"):
+            self._dir_search_timer.stop()
         self.all_students = db.get_all_students()
         self.filter_students()
         self.sub_stack.setCurrentIndex(4)
 
+    def _schedule_directory_filter(self):
+        self._dir_search_timer.start()
+
     def filter_students(self):
+        if hasattr(self, "_dir_search_timer"):
+            self._dir_search_timer.stop()
         query = self.search_input.text().strip().lower()
         sel_class = self.filter_class.currentText()
 
@@ -789,8 +874,21 @@ class StudentManagementView(QWidget):
             filtered.append(s)
 
         self.filtered_directory_students = filtered
-        self.dir_table.setRowCount(len(filtered))
-        for row, s in enumerate(filtered):
+        self.dir_pager.reset()
+        self._render_directory_page()
+
+    def _render_directory_page(self, _page=None):
+        filtered = getattr(self, "filtered_directory_students", [])
+        self.dir_pager.set_total(len(filtered))
+        page_size = self.dir_pager.page_size
+        start = self.dir_pager.page * page_size
+        end = min(start + page_size, len(filtered))
+        page_rows = filtered[start:end]
+
+        self.dir_table.setUpdatesEnabled(False)
+        self.dir_table.setRowCount(0)
+        self.dir_table.setRowCount(len(page_rows))
+        for row, s in enumerate(page_rows):
             item_adm = QTableWidgetItem(s.admission_no)
             item_adm.setTextAlignment(Qt.AlignCenter)
             self.dir_table.setItem(row, 0, item_adm)
@@ -809,12 +907,14 @@ class StudentManagementView(QWidget):
             btn_del.clicked.connect(lambda _, adm=s.admission_no: self.delete_student(adm))
 
             self.dir_table.setCellWidget(row, 6, theme.create_cell_widget(btn_edit, btn_del))
+        self.dir_table.setUpdatesEnabled(True)
 
     def on_dir_table_cell_clicked(self, row: int, col: int):
         if col < 6:
             filtered = getattr(self, "filtered_directory_students", [])
-            if 0 <= row < len(filtered):
-                self.open_student_profile(filtered[row], return_view="directory")
+            index = (self.dir_pager.page * self.dir_pager.page_size) + row
+            if 0 <= index < len(filtered):
+                self.open_student_profile(filtered[index], return_view="directory")
 
     def edit_student(self, student: Student, return_view: str = "directory"):
         self.open_admission_form(student=student, return_view=return_view)

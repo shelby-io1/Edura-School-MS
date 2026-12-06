@@ -24,7 +24,7 @@ class AssignmentsView(QWidget):
         self.init_ui()
 
     def init_ui(self):
-        self.setStyleSheet(f"background-color: {theme.BACKGROUND};")
+        theme.apply_page_background(self)
         self.main_lay = QVBoxLayout(self)
         self.main_lay.setContentsMargins(0, 0, 0, 0)
 
@@ -108,7 +108,7 @@ class AssignmentsView(QWidget):
         as_hdr.setSectionResizeMode(3, QHeaderView.Interactive)
         as_hdr.setSectionResizeMode(4, QHeaderView.Interactive)
         self.assign_table.setColumnWidth(0, 80)
-        self.assign_table.setColumnWidth(2, 130)
+        self.assign_table.setColumnWidth(2, 145)
         self.assign_table.setColumnWidth(3, 115)
         self.assign_table.setColumnWidth(4, 170)
         t_lay.addWidget(self.assign_table)

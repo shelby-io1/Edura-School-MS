@@ -8,7 +8,8 @@ from typing import Dict, Optional
 from datetime import date
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QStackedWidget, QLabel, QPushButton, QScrollArea, QFrame, QMessageBox
+    QStackedWidget, QLabel, QPushButton, QScrollArea, QFrame, QMessageBox,
+    QSizePolicy
 )
 from PySide6.QtGui import QFont, QPixmap, QIcon
 from PySide6.QtCore import Qt
@@ -72,7 +73,10 @@ class MainWindow(QMainWindow):
 
         # Central Stacked Content
         self.content_stack = QStackedWidget()
-        self.content_stack.setStyleSheet(f"background-color: {theme.BACKGROUND};")
+        self.content_stack.setObjectName("contentStack")
+        self.content_stack.setStyleSheet(
+            f"QStackedWidget#contentStack {{ background-color: {theme.BACKGROUND}; }}"
+        )
         self.canvas_layout.addWidget(self.content_stack, 1)
 
         self.root_layout.addWidget(self.canvas_widget, 1)
@@ -85,9 +89,11 @@ class MainWindow(QMainWindow):
 
     def create_sidebar(self) -> QWidget:
         sidebar = QFrame()
+        sidebar.setObjectName("sidebarRoot")
         sidebar.setFixedWidth(275)
+        sidebar.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
         sidebar.setStyleSheet(f"""
-            QFrame {{
+            QFrame#sidebarRoot {{
                 background-color: {theme.SIDEBAR_BG};
                 border-right: 1px solid #1E293B;
             }}
@@ -148,12 +154,16 @@ class MainWindow(QMainWindow):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setStyleSheet("""
             QScrollArea { background-color: transparent; border: none; }
-            QScrollBar:vertical { width: 4px; background: transparent; }
-            QScrollBar::handle:vertical { background: #334155; border-radius: 2px; }
+            QScrollBar:vertical { width: 7px; background: rgba(255,255,255,0.04); margin: 2px 1px; }
+            QScrollBar::handle:vertical { background: #64748B; border-radius: 3px; min-height: 36px; }
+            QScrollBar::handle:vertical:hover { background: #94A3B8; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
         """)
 
         nav_container = QWidget()
-        nav_container.setStyleSheet("background-color: transparent;")
+        nav_container.setObjectName("navContainer")
+        nav_container.setStyleSheet("QWidget#navContainer { background-color: transparent; }")
         self.nav_layout = QVBoxLayout(nav_container)
         self.nav_layout.setContentsMargins(10, 14, 10, 14)
         self.nav_layout.setSpacing(8)
@@ -230,16 +240,21 @@ class MainWindow(QMainWindow):
 
         # Bottom Pinned Profile Dock
         profile_dock = QFrame()
-        profile_dock.setFixedHeight(68)
-        profile_dock.setStyleSheet(f"""
-            QFrame {{
+        profile_dock.setObjectName("profileDock")
+        # Grow with font metrics at high DPI instead of clipping the footer.
+        profile_dock.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        profile_dock.setStyleSheet("""
+            QFrame#profileDock {
                 background-color: #0B1120;
                 border-top: 1px solid #1E293B;
-            }}
+            }
         """)
-        dock_lay = QHBoxLayout(profile_dock)
+        dock_lay = QVBoxLayout(profile_dock)
         dock_lay.setContentsMargins(14, 10, 14, 10)
-        dock_lay.setSpacing(10)
+        dock_lay.setSpacing(8)
+
+        user_row = QHBoxLayout()
+        user_row.setSpacing(10)
 
         avatar = QLabel("👤")
         avatar.setFixedSize(36, 36)
@@ -250,7 +265,7 @@ class MainWindow(QMainWindow):
             border-radius: 18px;
             border: 1px solid #334155;
         """)
-        dock_lay.addWidget(avatar)
+        user_row.addWidget(avatar)
 
         u_box = QVBoxLayout()
         u_box.setSpacing(1)
@@ -262,9 +277,10 @@ class MainWindow(QMainWindow):
         u_role.setStyleSheet("color: #94A3B8; font-size: 10px;")
         u_box.addWidget(u_name)
         u_box.addWidget(u_role)
-        dock_lay.addLayout(u_box)
+        user_row.addLayout(u_box)
+        user_row.addStretch()
 
-        dock_lay.addStretch()
+        dock_lay.addLayout(user_row)
 
         self.btn_logout = QPushButton("⎋ Sign Out")
         self.btn_logout.setToolTip("Sign Out of Console")
@@ -544,6 +560,7 @@ class MainWindow(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+    app.setPalette(theme.create_light_palette())
     app.setStyleSheet(theme.GLOBAL_QSS)
 
     window = MainWindow()

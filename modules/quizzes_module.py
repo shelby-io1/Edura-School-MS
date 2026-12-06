@@ -24,7 +24,7 @@ class QuizzesView(QWidget):
         self.init_ui()
 
     def init_ui(self):
-        self.setStyleSheet(f"background-color: {theme.BACKGROUND};")
+        theme.apply_page_background(self)
         self.main_lay = QVBoxLayout(self)
         self.main_lay.setContentsMargins(0, 0, 0, 0)
 
@@ -109,7 +109,7 @@ class QuizzesView(QWidget):
         q_hdr.setSectionResizeMode(4, QHeaderView.Interactive)
         self.quiz_table.setColumnWidth(0, 90)
         self.quiz_table.setColumnWidth(2, 125)
-        self.quiz_table.setColumnWidth(3, 115)
+        self.quiz_table.setColumnWidth(3, 125)
         self.quiz_table.setColumnWidth(4, 185)
         t_lay.addWidget(self.quiz_table)
 

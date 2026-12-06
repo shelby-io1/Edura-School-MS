@@ -12,15 +12,48 @@ from datetime import datetime
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFrame, QTableWidget, QTableWidgetItem, QHeaderView, QComboBox,
-    QDoubleSpinBox, QStackedWidget, QScrollArea
+    QLineEdit, QStackedWidget, QScrollArea
 )
-from PySide6.QtGui import QFont, QColor
+from PySide6.QtGui import QFont, QColor, QDoubleValidator
 from PySide6.QtCore import Qt, Signal
 import core.theme as theme
 import core.database as db
 from core.widgets import ModernCard, StatusBadge, MetricCard, PageHeader, ModernSearchBar
 
 SUBJECTS = ["English", "Mathematics", "Science", "Urdu", "Computer", "Islamiat"]
+
+
+class MarkInput(QLineEdit):
+    """Compact marks editor that fits inside a narrow table column."""
+
+    def __init__(self, value: float = 75.0, parent=None):
+        super().__init__(f"{value:.1f}", parent)
+        self.setAlignment(Qt.AlignCenter)
+        self.setFixedHeight(28)
+        self.setValidator(QDoubleValidator(0.0, 100.0, 1, self))
+        self.setStyleSheet(f"""
+            QLineEdit {{
+                background-color: #FFFFFF;
+                border: 1px solid {theme.BORDER_COLOR};
+                border-radius: 6px;
+                padding: 2px 4px;
+                font-size: 12px;
+                font-weight: 600;
+                color: {theme.TEXT_PRIMARY};
+            }}
+            QLineEdit:focus {{
+                border: 1.5px solid {theme.PRIMARY};
+            }}
+        """)
+
+    def value(self) -> float:
+        try:
+            return max(0.0, min(100.0, float(self.text())))
+        except ValueError:
+            return 0.0
+
+    def setValue(self, value: float):
+        self.setText(f"{value:.1f}")
 
 
 class ResultsView(QWidget):
@@ -31,7 +64,7 @@ class ResultsView(QWidget):
         self.init_ui()
 
     def init_ui(self):
-        self.setStyleSheet(f"background-color: {theme.BACKGROUND};")
+        theme.apply_page_background(self)
         self.main_lay = QVBoxLayout(self)
         self.main_lay.setContentsMargins(0, 0, 0, 0)
         self.main_lay.setSpacing(0)
@@ -122,11 +155,15 @@ class ResultsView(QWidget):
         # 13 columns: Adm #, Name, 6 Subjects, Total, %, Grade, Status, Report Card
         self.results_table = QTableWidget(0, 13)
         self.results_table.setHorizontalHeaderLabels([
-            "Adm #", "Candidate Full Name", "English (100)", "Math (100)", "Science (100)",
-            "Urdu (100)", "Computer (100)", "Islamiat (100)", "Total (600)", "Total %", "Grade", "Status", "Report Card"
+            "Adm #", "Student Name", "English", "Math", "Science",
+            "Urdu", "Computer", "Islamiat", "Total", "Total %", "Grade", "Status", "Report Card"
         ])
         theme.format_table(self.results_table, 46)
         self.results_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        # 13 dense columns need tighter header padding, otherwise every label clips.
+        self.results_table.horizontalHeader().setStyleSheet(
+            "QHeaderView::section { padding: 10px 8px; font-size: 11px; letter-spacing: 0.2px; }"
+        )
 
         r_hdr = self.results_table.horizontalHeader()
         r_hdr.setSectionResizeMode(0, QHeaderView.Interactive)
@@ -134,14 +171,14 @@ class ResultsView(QWidget):
         for c in range(2, 13):
             r_hdr.setSectionResizeMode(c, QHeaderView.Interactive)
 
-        self.results_table.setColumnWidth(0, 125)
+        self.results_table.setColumnWidth(0, 100)
         for c in range(2, 8):
-            self.results_table.setColumnWidth(c, 85)
-        self.results_table.setColumnWidth(8, 90)
-        self.results_table.setColumnWidth(9, 80)
-        self.results_table.setColumnWidth(10, 75)
-        self.results_table.setColumnWidth(11, 95)
-        self.results_table.setColumnWidth(12, 115)
+            self.results_table.setColumnWidth(c, 88)
+        self.results_table.setColumnWidth(8, 80)
+        self.results_table.setColumnWidth(9, 72)
+        self.results_table.setColumnWidth(10, 65)
+        self.results_table.setColumnWidth(11, 85)
+        self.results_table.setColumnWidth(12, 105)
 
         t_lay.addWidget(self.results_table)
         layout.addWidget(table_card)
@@ -187,18 +224,14 @@ class ResultsView(QWidget):
 
             for col_offset, subj in enumerate(SUBJECTS, start=2):
                 sc = float(student_scores.get(subj, 75.0))
-                spin = QDoubleSpinBox()
-                spin.setRange(0, 100)
-                spin.setDecimals(1)
-                spin.setValue(sc)
-                spin.setFixedHeight(30)
-                spin.valueChanged.connect(lambda _, r=row, a=s.admission_no: self.update_row_grade(r, a))
+                spin = MarkInput(sc)
+                spin.textChanged.connect(lambda _, r=row, a=s.admission_no: self.update_row_grade(r, a))
                 self.mark_spinboxes[s.admission_no][subj] = spin
                 self.results_table.setCellWidget(row, col_offset, theme.create_cell_widget(spin))
 
             self.update_row_grade(row, s.admission_no)
 
-            btn_card = theme.create_table_button("Report Card", "outline")
+            btn_card = theme.create_table_button("Report", "outline")
             btn_card.clicked.connect(lambda _, st=s: self.show_report_card(st))
             self.results_table.setCellWidget(row, 12, theme.create_cell_widget(btn_card))
 
@@ -230,12 +263,12 @@ class ResultsView(QWidget):
 
         # Col 10: Letter Grade
         grade, variant = self.get_grade(pct)
-        g_badge = StatusBadge(grade, variant)
+        g_badge = StatusBadge(grade, variant, compact=True)
         self.results_table.setCellWidget(row, 10, theme.create_cell_widget(g_badge))
 
         # Col 11: Status
         status = "Passed" if is_passed else "Failed"
-        s_badge = StatusBadge.from_status(status)
+        s_badge = StatusBadge.from_status(status, compact=True)
         self.results_table.setCellWidget(row, 11, theme.create_cell_widget(s_badge))
 
     def get_grade(self, score: float):

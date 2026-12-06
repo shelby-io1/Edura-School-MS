@@ -14,6 +14,16 @@ import core.database as db
 from core.models import TeacherReminder
 from core.widgets import ModernCard, StatusBadge, PageHeader
 from datetime import date
+import re
+
+# Very long unbroken strings (e.g. test data like "qqqqqq...") cannot wrap at
+# word boundaries and force the card row wider than the window. Shorten only
+# those pathological tokens; normal prose still wraps naturally.
+_LONG_TOKEN_RE = re.compile(r"\S{37,}")
+
+
+def _shorten_long_tokens(text: str, limit: int = 36) -> str:
+    return _LONG_TOKEN_RE.sub(lambda m: m.group(0)[:limit] + "…", text or "")
 
 
 class RemindersView(QWidget):
@@ -24,7 +34,7 @@ class RemindersView(QWidget):
         self.init_ui()
 
     def init_ui(self):
-        self.setStyleSheet(f"background-color: {theme.BACKGROUND};")
+        theme.apply_page_background(self)
         self.main_lay = QVBoxLayout(self)
         self.main_lay.setContentsMargins(0, 0, 0, 0)
         self.main_lay.setSpacing(0)
@@ -93,6 +103,7 @@ class RemindersView(QWidget):
         # Scroll Area for Cards
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
 
         self.cards_container = QWidget()
@@ -158,8 +169,13 @@ class RemindersView(QWidget):
         top_row = QHBoxLayout()
         top_row.setSpacing(10)
 
-        lbl_title = QLabel(r.title)
+        title_text = _shorten_long_tokens(r.title)
+        lbl_title = QLabel(title_text)
         lbl_title.setFont(theme.font_h2())
+        lbl_title.setWordWrap(True)
+        lbl_title.setMinimumWidth(0)
+        if title_text != r.title:
+            lbl_title.setToolTip(r.title)
         if r.status.lower() == "completed":
             lbl_title.setStyleSheet("text-decoration: line-through; color: #94A3B8;")
         else:
@@ -176,10 +192,14 @@ class RemindersView(QWidget):
         info_lay.addLayout(top_row)
 
         if r.description:
-            lbl_desc = QLabel(r.description)
+            desc_text = _shorten_long_tokens(r.description)
+            lbl_desc = QLabel(desc_text)
             lbl_desc.setFont(theme.font_regular())
             lbl_desc.setStyleSheet(f"color: {theme.TEXT_SECONDARY};")
             lbl_desc.setWordWrap(True)
+            lbl_desc.setMinimumWidth(0)
+            if desc_text != r.description:
+                lbl_desc.setToolTip(r.description)
             info_lay.addWidget(lbl_desc)
 
         lbl_due = QLabel(f"📅 Deadline: {r.due_date or 'No deadline specified'}")
