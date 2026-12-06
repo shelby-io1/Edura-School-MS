@@ -12,7 +12,7 @@ from PySide6.QtGui import QFont, QColor
 from PySide6.QtCore import Qt, Signal
 import core.theme as theme
 import core.database as db
-from core.widgets import ModernCard, StatusBadge, PageHeader, MetricCard
+from core.widgets import ModernCard, StatusBadge, PageHeader, MetricCard, PaginationBar
 
 
 class ReportsView(QWidget):
@@ -245,17 +245,34 @@ class ReportsView(QWidget):
         st_hdr.setSectionResizeMode(3, QHeaderView.Interactive)
         st_hdr.setSectionResizeMode(4, QHeaderView.Interactive)
         self.staff_audit_table.setColumnWidth(0, 90)
-        self.staff_audit_table.setColumnWidth(2, 140)
+        self.staff_audit_table.setColumnWidth(2, 165)
         self.staff_audit_table.setColumnWidth(3, 140)
-        self.staff_audit_table.setColumnWidth(4, 150)
+        self.staff_audit_table.setColumnWidth(4, 180)
         c_lay.addWidget(self.staff_audit_table)
+
+        self.staff_audit_pager = PaginationBar(50, "staff members")
+        self.staff_audit_pager.page_changed.connect(self._render_staff_audit_page)
+        c_lay.addWidget(self.staff_audit_pager)
+
         lay.addWidget(card)
         return widget
 
     def show_staff_report(self):
-        staff_list = db.get_all_staff()
-        self.staff_audit_table.setRowCount(len(staff_list))
-        for row, st in enumerate(staff_list):
+        self.staff_audit_records = db.get_all_staff()
+        self.staff_audit_pager.reset()
+        self._render_staff_audit_page()
+        self.stack.setCurrentIndex(2)
+
+    def _render_staff_audit_page(self, _page=None):
+        staff_list = getattr(self, "staff_audit_records", [])
+        self.staff_audit_pager.set_total(len(staff_list))
+        page_size = self.staff_audit_pager.page_size
+        start = self.staff_audit_pager.page * page_size
+        page_rows = staff_list[start:start + page_size]
+
+        self.staff_audit_table.setUpdatesEnabled(False)
+        self.staff_audit_table.setRowCount(len(page_rows))
+        for row, st in enumerate(page_rows):
             self.staff_audit_table.setItem(row, 0, QTableWidgetItem(st.staff_id))
             self.staff_audit_table.setItem(row, 1, QTableWidgetItem(st.get_full_name()))
 
@@ -264,8 +281,7 @@ class ReportsView(QWidget):
 
             self.staff_audit_table.setItem(row, 3, QTableWidgetItem(st.designation))
             self.staff_audit_table.setItem(row, 4, QTableWidgetItem(f"Rs. {st.salary:,.0f}"))
-
-        self.stack.setCurrentIndex(2)
+        self.staff_audit_table.setUpdatesEnabled(True)
 
     # -------------------------------------------------------------
     # Index 3: In-Page Daily Attendance Audit

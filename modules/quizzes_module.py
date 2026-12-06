@@ -12,7 +12,7 @@ from PySide6.QtGui import QFont, QColor
 from PySide6.QtCore import Qt, Signal
 import core.theme as theme
 import core.database as db
-from core.widgets import ModernCard, StatusBadge, PageHeader
+from core.widgets import ModernCard, StatusBadge, PageHeader, PaginationBar
 from datetime import date
 
 
@@ -110,21 +110,36 @@ class QuizzesView(QWidget):
         self.quiz_table.setColumnWidth(0, 90)
         self.quiz_table.setColumnWidth(2, 125)
         self.quiz_table.setColumnWidth(3, 125)
-        self.quiz_table.setColumnWidth(4, 185)
+        self.quiz_table.setColumnWidth(4, 205)
         t_lay.addWidget(self.quiz_table)
+
+        self.quiz_pager = PaginationBar(50, "quizzes")
+        self.quiz_pager.page_changed.connect(self._render_quiz_page)
+        t_lay.addWidget(self.quiz_pager)
 
         layout.addWidget(table_card)
 
         self.load_quizzes()
         return widget
 
-    def load_quizzes(self):
+    def load_quizzes(self, *_args, reset_page=True):
         cls = self.class_combo.currentText().replace("Class ", "")
         subj = self.subject_combo.currentText()
-        quizzes = db.get_quizzes(cls, subj)
+        self.quiz_records = db.get_quizzes(cls, subj)
+        if reset_page:
+            self.quiz_pager.reset()
+        self._render_quiz_page()
 
-        self.quiz_table.setRowCount(len(quizzes))
-        for row, q in enumerate(quizzes):
+    def _render_quiz_page(self, _page=None):
+        quizzes = getattr(self, "quiz_records", [])
+        self.quiz_pager.set_total(len(quizzes))
+        page_size = self.quiz_pager.page_size
+        start = self.quiz_pager.page * page_size
+        page_rows = quizzes[start:start + page_size]
+
+        self.quiz_table.setUpdatesEnabled(False)
+        self.quiz_table.setRowCount(len(page_rows))
+        for row, q in enumerate(page_rows):
             self.quiz_table.setItem(row, 0, QTableWidgetItem(f"#{q['id']}"))
             self.quiz_table.setItem(row, 1, QTableWidgetItem(q["title"]))
             self.quiz_table.setItem(row, 2, QTableWidgetItem(q["date"]))
@@ -139,6 +154,7 @@ class QuizzesView(QWidget):
             btn_del.clicked.connect(lambda _, qid=q["id"]: self.delete_quiz(qid))
 
             self.quiz_table.setCellWidget(row, 4, theme.create_cell_widget(btn_grade, btn_del))
+        self.quiz_table.setUpdatesEnabled(True)
 
     def create_new_quiz_view(self) -> QWidget:
         widget = QWidget()
@@ -222,7 +238,7 @@ class QuizzesView(QWidget):
         )
         if ret == QMessageBox.Yes:
             db.delete_quiz(quiz_id)
-            self.load_quizzes()
+            self.load_quizzes(reset_page=False)
 
     # --- 2. MARKS ENTRY VIEW ---
     def create_marks_entry_view(self) -> QWidget:

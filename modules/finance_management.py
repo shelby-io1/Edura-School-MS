@@ -12,7 +12,7 @@ from PySide6.QtGui import QFont, QColor
 from PySide6.QtCore import Qt, Signal
 import core.theme as theme
 import core.database as db
-from core.widgets import ModernCard, StatusBadge, MetricCard, PageHeader
+from core.widgets import ModernCard, StatusBadge, MetricCard, PageHeader, PaginationBar
 from datetime import date
 
 
@@ -172,7 +172,7 @@ class FinanceManagementView(QWidget):
 
         self.ledger_class_selector = QComboBox()
         self.ledger_class_selector.addItems([f"Class {i}" for i in range(1, 11)])
-        self.ledger_class_selector.currentIndexChanged.connect(self.reload_fee_ledger)
+        self.ledger_class_selector.currentIndexChanged.connect(self._on_ledger_class_changed)
         b_lay.addWidget(self.ledger_class_selector)
 
         b_lay.addStretch()
@@ -203,27 +203,48 @@ class FinanceManagementView(QWidget):
         self.ledger_table.setColumnWidth(5, 140)
         t_lay.addWidget(self.ledger_table)
 
+        self.ledger_pager = PaginationBar(50, "students")
+        self.ledger_pager.page_changed.connect(self._render_fee_ledger_page)
+        t_lay.addWidget(self.ledger_pager)
+
         layout.addWidget(table_card)
         return widget
 
+    def _on_ledger_class_changed(self, *_args):
+        self.reload_fee_ledger(reset_page=True)
+
     def open_fee_ledger(self):
-        self.reload_fee_ledger()
+        self.reload_fee_ledger(reset_page=True)
         self.stack.setCurrentIndex(1)
 
-    def reload_fee_ledger(self):
+    def reload_fee_ledger(self, reset_page=True):
         cls = self.ledger_class_selector.currentText().replace("Class ", "")
-        students = [s for s in db.get_all_students() if s.class_name == cls]
+        self.ledger_students = [s for s in db.get_all_students() if s.class_name == cls]
 
         tuition = float(db.get_app_data("fee_tuition", "5000"))
         it_lab = float(db.get_app_data("fee_itlab", "1000"))
         sports = float(db.get_app_data("fee_sports", "800"))
         utilities = float(db.get_app_data("fee_utilities", "700"))
-        total_fee = tuition + it_lab + sports + utilities
+        self.ledger_total_fee = tuition + it_lab + sports + utilities
+        self.ledger_month_key = date.today().strftime('%Y_%m')
 
-        self.ledger_table.setRowCount(len(students))
-        for row, s in enumerate(students):
-            key = f"fee_status_{s.admission_no}_{date.today().strftime('%Y_%m')}"
-            status = db.get_app_data(key, "Pending")
+        if reset_page:
+            self.ledger_pager.reset()
+        self._render_fee_ledger_page()
+
+    def _render_fee_ledger_page(self, _page=None):
+        students = getattr(self, "ledger_students", [])
+        self.ledger_pager.set_total(len(students))
+        page_size = self.ledger_pager.page_size
+        start = self.ledger_pager.page * page_size
+        page_rows = students[start:start + page_size]
+        month_key = getattr(self, "ledger_month_key", date.today().strftime('%Y_%m'))
+        total_fee = getattr(self, "ledger_total_fee", 0.0)
+
+        self.ledger_table.setUpdatesEnabled(False)
+        self.ledger_table.setRowCount(len(page_rows))
+        for row, s in enumerate(page_rows):
+            status = db.get_app_data(f"fee_status_{s.admission_no}_{month_key}", "Pending")
 
             item_adm = QTableWidgetItem(s.admission_no)
             item_adm.setTextAlignment(Qt.AlignCenter)
@@ -234,7 +255,7 @@ class FinanceManagementView(QWidget):
             badge = StatusBadge.from_status(status)
             self.ledger_table.setCellWidget(row, 3, theme.create_cell_widget(badge))
 
-            pay_date = db.get_app_data(f"fee_date_{s.admission_no}_{date.today().strftime('%Y_%m')}", "-")
+            pay_date = db.get_app_data(f"fee_date_{s.admission_no}_{month_key}", "-")
             self.ledger_table.setItem(row, 4, QTableWidgetItem(pay_date))
 
             btn_text = "Mark Paid" if status == "Pending" else "Mark Pending"
@@ -242,6 +263,7 @@ class FinanceManagementView(QWidget):
             btn_toggle = theme.create_table_button(btn_text, btn_var)
             btn_toggle.clicked.connect(lambda _, adm=s.admission_no, cur=status: self.toggle_fee_status(adm, cur))
             self.ledger_table.setCellWidget(row, 5, theme.create_cell_widget(btn_toggle))
+        self.ledger_table.setUpdatesEnabled(True)
 
     def toggle_fee_status(self, admission_no: str, current_status: str):
         month_key = date.today().strftime('%Y_%m')
@@ -251,7 +273,7 @@ class FinanceManagementView(QWidget):
         new_status = "Paid" if current_status == "Pending" else "Pending"
         db.save_app_data(key, new_status)
         db.save_app_data(date_key, date.today().isoformat() if new_status == "Paid" else "-")
-        self.reload_fee_ledger()
+        self.reload_fee_ledger(reset_page=False)
 
     # --- 3. FEE CONFIG VIEW ---
     def create_fee_config_view(self) -> QWidget:
@@ -362,27 +384,42 @@ class FinanceManagementView(QWidget):
         p_hdr.setSectionResizeMode(4, QHeaderView.Interactive)
         p_hdr.setSectionResizeMode(5, QHeaderView.Interactive)
         self.payroll_table.setColumnWidth(0, 90)
-        self.payroll_table.setColumnWidth(2, 130)
+        self.payroll_table.setColumnWidth(2, 160)
         self.payroll_table.setColumnWidth(3, 125)
         self.payroll_table.setColumnWidth(4, 185)
         self.payroll_table.setColumnWidth(5, 125)
         t_lay.addWidget(self.payroll_table)
 
+        self.payroll_pager = PaginationBar(50, "staff members")
+        self.payroll_pager.page_changed.connect(self._render_payroll_page)
+        t_lay.addWidget(self.payroll_pager)
+
         layout.addWidget(table_card)
         return widget
 
     def open_payroll(self):
-        self.reload_payroll()
+        self.reload_payroll(reset_page=True)
         self.stack.setCurrentIndex(3)
 
-    def reload_payroll(self):
-        staff_list = db.get_all_staff()
-        month_key = date.today().strftime('%Y_%m')
+    def reload_payroll(self, reset_page=True):
+        self.payroll_staff = db.get_all_staff()
+        self.payroll_month_key = date.today().strftime('%Y_%m')
+        if reset_page:
+            self.payroll_pager.reset()
+        self._render_payroll_page()
 
-        self.payroll_table.setRowCount(len(staff_list))
-        for row, st in enumerate(staff_list):
-            key = f"payroll_status_{st.staff_id}_{month_key}"
-            status = db.get_app_data(key, "Pending")
+    def _render_payroll_page(self, _page=None):
+        staff_list = getattr(self, "payroll_staff", [])
+        self.payroll_pager.set_total(len(staff_list))
+        page_size = self.payroll_pager.page_size
+        start = self.payroll_pager.page * page_size
+        page_rows = staff_list[start:start + page_size]
+        month_key = getattr(self, "payroll_month_key", date.today().strftime('%Y_%m'))
+
+        self.payroll_table.setUpdatesEnabled(False)
+        self.payroll_table.setRowCount(len(page_rows))
+        for row, st in enumerate(page_rows):
+            status = db.get_app_data(f"payroll_status_{st.staff_id}_{month_key}", "Pending")
 
             self.payroll_table.setItem(row, 0, QTableWidgetItem(st.staff_id))
             self.payroll_table.setItem(row, 1, QTableWidgetItem(st.get_full_name()))
@@ -398,6 +435,7 @@ class FinanceManagementView(QWidget):
             btn_slip = theme.create_table_button("View Slip", "outline")
             btn_slip.clicked.connect(lambda _, s=st: self.show_salary_slip(s))
             self.payroll_table.setCellWidget(row, 5, theme.create_cell_widget(btn_slip))
+        self.payroll_table.setUpdatesEnabled(True)
 
     def disburse_all_salaries(self):
         staff_list = db.get_all_staff()
@@ -405,7 +443,7 @@ class FinanceManagementView(QWidget):
         for st in staff_list:
             db.save_app_data(f"payroll_status_{st.staff_id}_{month_key}", "Disbursed")
         QMessageBox.information(self, "Payroll Completed", f"Salaries disbursed for all {len(staff_list)} staff members!")
-        self.reload_payroll()
+        self.reload_payroll(reset_page=False)
 
     def show_salary_slip(self, st):
         month = date.today().strftime("%B %Y")

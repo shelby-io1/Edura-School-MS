@@ -18,7 +18,10 @@ from PySide6.QtGui import QFont, QColor, QDoubleValidator
 from PySide6.QtCore import Qt, Signal
 import core.theme as theme
 import core.database as db
-from core.widgets import ModernCard, StatusBadge, MetricCard, PageHeader, ModernSearchBar
+from core.widgets import (
+    ModernCard, StatusBadge, MetricCard, PageHeader, ModernSearchBar,
+    PaginationBar
+)
 
 SUBJECTS = ["English", "Mathematics", "Science", "Urdu", "Computer", "Islamiat"]
 
@@ -61,6 +64,9 @@ class ResultsView(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.results_students = []
+        self.results_scores = {}
+        self.mark_spinboxes = {}
         self.init_ui()
 
     def init_ui(self):
@@ -181,14 +187,22 @@ class ResultsView(QWidget):
         self.results_table.setColumnWidth(12, 105)
 
         t_lay.addWidget(self.results_table)
+
+        self.results_pager = PaginationBar(50, "students")
+        self.results_pager.page_changed.connect(self._render_results_page)
+        t_lay.addWidget(self.results_pager)
+
         layout.addWidget(table_card)
 
         return widget
 
-    def load_results(self):
+    def load_results(self, *_args):
         cls = self.class_combo.currentText().replace("Class ", "")
         term = self.term_combo.currentText()
-        students = [s for s in db.get_all_students() if s.class_name == cls and s.status != "ALUMNI"]
+        self.results_students = [
+            s for s in db.get_all_students()
+            if s.class_name == cls and s.status != "ALUMNI"
+        ]
 
         key = f"exam_results_{cls}_{term}"
         raw = db.get_app_data(key, "")
@@ -199,35 +213,55 @@ class ResultsView(QWidget):
             except Exception:
                 saved_marks = {}
 
-        self.results_table.setUpdatesEnabled(False)
-        self.results_table.setRowCount(len(students))
-        self.mark_spinboxes = {}
-
-        for row, s in enumerate(students):
-            item_adm = QTableWidgetItem(s.admission_no)
-            item_adm.setTextAlignment(Qt.AlignCenter)
-            self.results_table.setItem(row, 0, item_adm)
-            self.results_table.setItem(row, 1, QTableWidgetItem(s.get_full_name()))
-
-            # Parse or initialize subject scores
+        self.results_scores = {}
+        for s in self.results_students:
             raw_data = saved_marks.get(s.admission_no)
-            student_scores = {}
             if isinstance(raw_data, dict):
-                student_scores = raw_data
+                student_scores = {
+                    subj: float(raw_data.get(subj, 75.0)) for subj in SUBJECTS
+                }
             elif isinstance(raw_data, (int, float)):
                 base = float(raw_data)
                 student_scores = {subj: base for subj in SUBJECTS}
             else:
                 student_scores = {subj: 75.0 for subj in SUBJECTS}
+            self.results_scores[s.admission_no] = student_scores
 
+        self.results_pager.reset()
+        self._render_results_page()
+
+    def _render_results_page(self, _page=None):
+        students = self.results_students
+        self.results_pager.set_total(len(students))
+        page_size = self.results_pager.page_size
+        start = self.results_pager.page * page_size
+        page_rows = students[start:start + page_size]
+
+        self.results_table.setUpdatesEnabled(False)
+        self.results_table.setRowCount(len(page_rows))
+        self.mark_spinboxes = {}
+
+        for row, s in enumerate(page_rows):
+            item_adm = QTableWidgetItem(s.admission_no)
+            item_adm.setTextAlignment(Qt.AlignCenter)
+            self.results_table.setItem(row, 0, item_adm)
+            self.results_table.setItem(row, 1, QTableWidgetItem(s.get_full_name()))
+
+            student_scores = self.results_scores.get(
+                s.admission_no, {subj: 75.0 for subj in SUBJECTS}
+            )
             self.mark_spinboxes[s.admission_no] = {}
 
             for col_offset, subj in enumerate(SUBJECTS, start=2):
                 sc = float(student_scores.get(subj, 75.0))
                 spin = MarkInput(sc)
-                spin.textChanged.connect(lambda _, r=row, a=s.admission_no: self.update_row_grade(r, a))
+                spin.textChanged.connect(
+                    lambda _, r=row, a=s.admission_no: self.update_row_grade(r, a)
+                )
                 self.mark_spinboxes[s.admission_no][subj] = spin
-                self.results_table.setCellWidget(row, col_offset, theme.create_cell_widget(spin))
+                self.results_table.setCellWidget(
+                    row, col_offset, theme.create_cell_widget(spin)
+                )
 
             self.update_row_grade(row, s.admission_no)
 
@@ -239,6 +273,15 @@ class ResultsView(QWidget):
 
     def update_row_grade(self, row: int, adm_no: str):
         sub_spins = self.mark_spinboxes.get(adm_no, {})
+        if sub_spins:
+            self.results_scores[adm_no] = {
+                subj: sp.value() for subj, sp in sub_spins.items()
+            }
+        else:
+            self.results_scores.setdefault(
+                adm_no, {subj: 75.0 for subj in SUBJECTS}
+            )
+
         policy = db.get_progression_policy()
         min_passing_pct = float(policy.get("min_passing_pct", 50.0))
         min_subject_pct = float(policy.get("min_subject_pct", 40.0))
@@ -290,10 +333,15 @@ class ResultsView(QWidget):
         term = self.term_combo.currentText()
         key = f"exam_results_{cls}_{term}"
 
-        # Build full subject marks dictionary
-        marks_dict = {}
+        # Flush edits from the visible page, then save every student so pages
+        # visited earlier are not dropped from the term record.
         for adm_no, spins in self.mark_spinboxes.items():
-            marks_dict[adm_no] = {subj: sp.value() for subj, sp in spins.items()}
+            self.results_scores[adm_no] = {
+                subj: sp.value() for subj, sp in spins.items()
+            }
+        marks_dict = {
+            adm_no: dict(scores) for adm_no, scores in self.results_scores.items()
+        }
         db.save_app_data(key, json.dumps(marks_dict))
 
         # Read auto-progression policy (Approach C)
@@ -402,12 +450,10 @@ class ResultsView(QWidget):
         min_subject_pct = float(policy.get("min_subject_pct", 40.0))
         session = policy.get("academic_session", "2025-2026")
 
-        # Get subject marks
-        sub_spins = self.mark_spinboxes.get(s.admission_no, {})
-        subject_data = {}
-        if sub_spins:
-            subject_data = {subj: sp.value() for subj, sp in sub_spins.items()}
-        else:
+        # Get subject marks from the in-memory term record so this works from
+        # any results page, even if the student's row is not currently loaded.
+        subject_data = dict(self.results_scores.get(s.admission_no, {}))
+        if not subject_data:
             key = f"exam_results_{cls_num}_{term}"
             raw = db.get_app_data(key, "")
             if raw:

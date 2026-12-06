@@ -12,7 +12,7 @@ from PySide6.QtGui import QFont, QColor
 from PySide6.QtCore import Qt, Signal, QDate
 import core.theme as theme
 import core.database as db
-from core.widgets import ModernCard, StatusBadge, PageHeader
+from core.widgets import ModernCard, StatusBadge, PageHeader, PaginationBar
 from datetime import date
 
 
@@ -113,18 +113,33 @@ class AssignmentsView(QWidget):
         self.assign_table.setColumnWidth(4, 170)
         t_lay.addWidget(self.assign_table)
 
+        self.assign_pager = PaginationBar(50, "assignments")
+        self.assign_pager.page_changed.connect(self._render_assignment_page)
+        t_lay.addWidget(self.assign_pager)
+
         layout.addWidget(table_card)
 
         self.load_assignments()
         return widget
 
-    def load_assignments(self):
+    def load_assignments(self, *_args, reset_page=True):
         cls = self.class_combo.currentText().replace("Class ", "")
         subj = self.subject_combo.currentText()
-        assignments = db.get_assignments(cls, subj)
+        self.assignment_records = db.get_assignments(cls, subj)
+        if reset_page:
+            self.assign_pager.reset()
+        self._render_assignment_page()
 
-        self.assign_table.setRowCount(len(assignments))
-        for row, a in enumerate(assignments):
+    def _render_assignment_page(self, _page=None):
+        assignments = getattr(self, "assignment_records", [])
+        self.assign_pager.set_total(len(assignments))
+        page_size = self.assign_pager.page_size
+        start = self.assign_pager.page * page_size
+        page_rows = assignments[start:start + page_size]
+
+        self.assign_table.setUpdatesEnabled(False)
+        self.assign_table.setRowCount(len(page_rows))
+        for row, a in enumerate(page_rows):
             self.assign_table.setItem(row, 0, QTableWidgetItem(f"#{a['id']}"))
             self.assign_table.setItem(row, 1, QTableWidgetItem(a["title"]))
             self.assign_table.setItem(row, 2, QTableWidgetItem(a["dueDate"]))
@@ -139,6 +154,7 @@ class AssignmentsView(QWidget):
             btn_del.clicked.connect(lambda _, aid=a["id"]: self.delete_assignment(aid))
 
             self.assign_table.setCellWidget(row, 4, theme.create_cell_widget(btn_grade, btn_del))
+        self.assign_table.setUpdatesEnabled(True)
 
     def create_new_assignment_view(self) -> QWidget:
         widget = QWidget()
@@ -230,7 +246,7 @@ class AssignmentsView(QWidget):
         )
         if ret == QMessageBox.Yes:
             db.delete_assignment(assignment_id)
-            self.load_assignments()
+            self.load_assignments(reset_page=False)
 
     # --- 2. MARKS ENTRY VIEW ---
     def create_marks_entry_view(self) -> QWidget:

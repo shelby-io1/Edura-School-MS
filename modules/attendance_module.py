@@ -11,7 +11,7 @@ from PySide6.QtGui import QFont, QColor
 from PySide6.QtCore import Qt, Signal
 import core.theme as theme
 import core.database as db
-from core.widgets import ModernCard, StatusBadge, PageHeader
+from core.widgets import ModernCard, StatusBadge, PageHeader, PaginationBar
 from datetime import date, timedelta
 
 
@@ -21,6 +21,9 @@ class AttendanceView(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.current_date = date.today()
+        self.attendance_students = []
+        self.attendance_status = {}
+        self.status_combos = {}
         self.init_ui()
 
     def init_ui(self):
@@ -120,6 +123,10 @@ class AttendanceView(QWidget):
         self.table.setColumnWidth(3, 180)
         t_lay.addWidget(self.table)
 
+        self.attendance_pager = PaginationBar(50, "students")
+        self.attendance_pager.page_changed.connect(self._render_attendance_page)
+        t_lay.addWidget(self.attendance_pager)
+
         layout.addWidget(table_card)
 
         self.load_attendance()
@@ -142,37 +149,51 @@ class AttendanceView(QWidget):
     def update_date_label(self):
         self.date_lbl.setText(self.current_date.strftime("%A, %d %B %Y"))
 
-    def load_attendance(self):
+    def load_attendance(self, *_args):
         cls = self.class_selector.currentText().replace("Class ", "")
         date_str = self.current_date.isoformat()
-        students = [s for s in db.get_all_students() if s.class_name == cls]
+        self.attendance_students = [s for s in db.get_all_students() if s.class_name == cls]
         existing_att = db.get_attendance_for_class(date_str, cls)
 
-        self.table.setRowCount(len(students))
+        self.attendance_status = {}
+        for s in self.attendance_students:
+            status = existing_att.get(s.admission_no, "PRESENT")
+            self.attendance_status[s.admission_no] = str(status).upper()
+
+        self.attendance_pager.reset()
+        self._render_attendance_page()
+
+    def _render_attendance_page(self, _page=None):
+        students = self.attendance_students
+        self.attendance_pager.set_total(len(students))
+        page_size = self.attendance_pager.page_size
+        start = self.attendance_pager.page * page_size
+        page_rows = students[start:start + page_size]
+
+        self.table.setUpdatesEnabled(False)
+        self.table.setRowCount(len(page_rows))
         self.status_combos = {}
 
-        p_count = 0
-        a_count = 0
-
-        for row, s in enumerate(students):
+        for row, s in enumerate(page_rows):
             item_adm = QTableWidgetItem(s.admission_no)
             item_adm.setTextAlignment(Qt.AlignCenter)
             self.table.setItem(row, 0, item_adm)
             self.table.setItem(row, 1, QTableWidgetItem(s.get_full_name()))
             self.table.setItem(row, 2, QTableWidgetItem(s.father_name))
 
-            status = existing_att.get(s.admission_no, "PRESENT")
-            combo = theme.create_table_combobox(["PRESENT", "ABSENT", "LEAVE", "LATE"], status.upper())
-            combo.currentIndexChanged.connect(self.update_stats)
+            status = self.attendance_status.get(s.admission_no, "PRESENT")
+            combo = theme.create_table_combobox(["PRESENT", "ABSENT", "LEAVE", "LATE"], status)
+            combo.currentTextChanged.connect(
+                lambda text, adm=s.admission_no: self._on_attendance_status_changed(adm, text)
+            )
 
             self.status_combos[s.admission_no] = combo
             self.table.setCellWidget(row, 3, theme.create_cell_widget(combo))
+        self.table.setUpdatesEnabled(True)
+        self.update_stats()
 
-            if status.upper() == "PRESENT":
-                p_count += 1
-            else:
-                a_count += 1
-
+    def _on_attendance_status_changed(self, admission_no: str, status: str):
+        self.attendance_status[admission_no] = status.upper()
         self.update_stats()
 
     def update_stats(self):
@@ -180,34 +201,37 @@ class AttendanceView(QWidget):
         a_count = 0
         l_count = 0
         late_count = 0
-        for combo in self.status_combos.values():
-            st = combo.currentText()
-            if st == "PRESENT":
+        for status in self.attendance_status.values():
+            if status == "PRESENT":
                 p_count += 1
-            elif st == "ABSENT":
+            elif status == "ABSENT":
                 a_count += 1
-            elif st == "LEAVE":
+            elif status == "LEAVE":
                 l_count += 1
             else:
                 late_count += 1
-        total = len(self.status_combos)
+        total = len(self.attendance_status)
         rate = (p_count / total * 100) if total > 0 else 0
         self.stats_lbl.setText(
             f"Enrolled: {total}  |  Present: {p_count} ({rate:.1f}%)  |  Absent: {a_count}  |  Leave: {l_count}"
         )
 
     def mark_all_present(self):
+        for admission_no in self.attendance_status:
+            self.attendance_status[admission_no] = "PRESENT"
         for combo in self.status_combos.values():
+            combo.blockSignals(True)
             combo.setCurrentText("PRESENT")
+            combo.blockSignals(False)
         self.update_stats()
 
     def save_attendance(self):
         cls = self.class_selector.currentText().replace("Class ", "")
         date_str = self.current_date.isoformat()
-        for adm_no, combo in self.status_combos.items():
-            db.save_student_attendance(date_str, adm_no, combo.currentText())
+        for adm_no, status in self.attendance_status.items():
+            db.save_student_attendance(date_str, adm_no, status)
 
         QMessageBox.information(
             self, "Attendance Saved",
-            f"Successfully updated attendance records for {len(self.status_combos)} students of Class {cls} on {date_str}!"
+            f"Successfully updated attendance records for {len(self.attendance_status)} students of Class {cls} on {date_str}!"
         )
