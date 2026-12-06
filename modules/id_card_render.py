@@ -71,8 +71,8 @@ def class_number(class_name) -> int:
 
 
 def is_landscape_class(class_name) -> bool:
-    """Classes 0-5 use the horizontal card; Classes 6-10 use the vertical card."""
-    return class_number(class_name) <= 5
+    """Classes 1-5 use the horizontal card; Classes 6-10 use the vertical card."""
+    return 1 <= class_number(class_name) <= 5
 
 
 def card_size(landscape: bool) -> Tuple[int, int]:
