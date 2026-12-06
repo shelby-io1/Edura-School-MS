@@ -18,6 +18,7 @@ from core.widgets import (
     ModernCard, StatusBadge, PageHeader, ModernSearchBar, PaginationBar,
     FormHeaderCard, FormSectionHeader, FormFieldGroup, MetricCard
 )
+from modules.profile_card_panel import ProfileIDCardPanel
 from datetime import date, datetime
 
 
@@ -436,7 +437,8 @@ class StaffManagementView(QWidget):
         if sub in ("register", "new", "add"):
             self.open_new_staff_dialog()
         else:
-            self.refresh_data()
+            # Directory is the default page: always leave profile/form/allocations.
+            self.close_sub_view()
 
     def refresh_data(self):
         if hasattr(self, "_staff_search_timer"):
@@ -745,7 +747,7 @@ class StaffManagementView(QWidget):
         hero_lay.addLayout(act_vbox)
         lay.addWidget(self.profile_hero_card)
 
-        # 2. Modern 4-Tab Faculty Portfolio
+        # 2. Modern 5-Tab Faculty Portfolio
         self.staff_tabs = QTabWidget()
         self.staff_tabs.setStyleSheet(f"""
             QTabWidget::pane {{
@@ -774,9 +776,12 @@ class StaffManagementView(QWidget):
             }}
         """)
 
-        # Add 4 tabs
+        # Add 5 tabs
         self.tab_dossier = self.create_staff_dossier_tab()
         self.staff_tabs.addTab(self.tab_dossier, "👤 Demographics && Dossier")
+
+        self.profile_id_card = ProfileIDCardPanel("staff")
+        self.staff_tabs.addTab(self.profile_id_card, "🪪 ID Card")
 
         self.tab_assignments = self.create_staff_assignments_tab()
         self.staff_tabs.addTab(self.tab_assignments, "📚 Teaching Allocations")
@@ -989,6 +994,7 @@ class StaffManagementView(QWidget):
         self.populate_staff_assignments(st)
         self.populate_staff_payroll(st)
         self.populate_staff_reminders(st)
+        self.profile_id_card.set_record(st)
 
         self.staff_tabs.setCurrentIndex(0)
         self.stack.setCurrentIndex(3)

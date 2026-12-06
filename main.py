@@ -21,6 +21,7 @@ from modules.login import LoginView
 from modules.dashboard import DashboardView
 from modules.student_management import StudentManagementView
 from modules.id_card_module import IDCardView
+from modules.faculty_card_module import FacultyCardView
 from modules.staff_management import StaffManagementView
 from modules.academic_management import AcademicManagementView
 from modules.finance_management import FinanceManagementView
@@ -187,6 +188,7 @@ class MainWindow(QMainWindow):
         # 3. FACULTY & STAFF
         sec_staff = CollapsibleNavSection("FACULTY & STAFF", self.navigate_to, self)
         sec_staff.add_option("Faculty Directory", "👨‍🏫", "staffModule:directory")
+        sec_staff.add_option("Faculty ID Cards", "🪪", "facultyCards")
         sec_staff.add_option("Register New Staff", "➕", "staffModule:register")
         self.nav_layout.addWidget(sec_staff)
         self.sidebar_sections["FACULTY & STAFF"] = sec_staff
@@ -356,6 +358,8 @@ class MainWindow(QMainWindow):
             self.view_help.refresh_data()
         if hasattr(self, "view_id_cards") and hasattr(self.view_id_cards, "refresh_branding"):
             self.view_id_cards.refresh_branding()
+        if hasattr(self, "view_faculty_cards") and hasattr(self.view_faculty_cards, "refresh_branding"):
+            self.view_faculty_cards.refresh_branding()
 
     def get_standalone_btn_style(self, is_active: bool) -> str:
         if is_active:
@@ -406,6 +410,9 @@ class MainWindow(QMainWindow):
         self.view_staff = StaffManagementView()
         self.content_stack.addWidget(self.view_staff)
 
+        self.view_faculty_cards = FacultyCardView()
+        self.content_stack.addWidget(self.view_faculty_cards)
+
         self.view_academic = AcademicManagementView()
         self.view_academic.navigate_requested.connect(self.navigate_to)
         self.content_stack.addWidget(self.view_academic)
@@ -451,6 +458,7 @@ class MainWindow(QMainWindow):
             "idCards": "Students / Student ID Cards",
             "staffModule": "Faculty & Staff Directory",
             "staffModule:directory": "Faculty & Staff / Directory",
+            "facultyCards": "Faculty & Staff / Faculty ID Cards",
             "staffModule:register": "Faculty & Staff / Register Staff",
             "academicModule": "Academic Management",
             "academicModule:hub": "Academics / Overview",
@@ -483,6 +491,7 @@ class MainWindow(QMainWindow):
             "studentModule": self.view_students,
             "idCards": self.view_id_cards,
             "staffModule": self.view_staff,
+            "facultyCards": self.view_faculty_cards,
             "academicModule": self.view_academic,
             "financeModule": self.view_finance,
             "reportsModule": self.view_reports,
@@ -513,7 +522,9 @@ class MainWindow(QMainWindow):
 
         widget = self.module_mapping.get(parent_mod)
         if widget:
-            if sub_route and hasattr(widget, "set_sub_view"):
+            # Every sidebar click must land on the module's default view.
+            # set_sub_view("") lets the module reset its internal stack to home.
+            if hasattr(widget, "set_sub_view"):
                 widget.set_sub_view(sub_route)
             elif hasattr(widget, "refresh_data"):
                 widget.refresh_data()
@@ -527,6 +538,8 @@ class MainWindow(QMainWindow):
                 widget.reload_reminders()
             elif hasattr(widget, "load_results"):
                 widget.load_results()
+            elif hasattr(widget, "load_syllabus"):
+                widget.load_syllabus()
 
             self.content_stack.setCurrentWidget(widget)
 

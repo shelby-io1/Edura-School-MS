@@ -18,6 +18,7 @@ from core.widgets import (
     ModernCard, StatusBadge, PageHeader, ModernSearchBar, PaginationBar,
     FormHeaderCard, FormSectionHeader, FormFieldGroup, MetricCard
 )
+from modules.profile_card_panel import ProfileIDCardPanel
 from datetime import date, datetime
 
 
@@ -1018,7 +1019,7 @@ class StudentManagementView(QWidget):
         hero_lay.addLayout(act_vbox)
         lay.addWidget(self.profile_hero_card)
 
-        # 2. Modern 5-Tab Dossier
+        # 2. Modern 6-Tab Dossier
         self.student_tabs = QTabWidget()
         self.student_tabs.setStyleSheet(f"""
             QTabWidget::pane {{
@@ -1047,9 +1048,12 @@ class StudentManagementView(QWidget):
             }}
         """)
 
-        # Add 5 tabs
+        # Add 6 tabs
         self.tab_dossier = self.create_student_dossier_tab()
         self.student_tabs.addTab(self.tab_dossier, "👤 Demographics && Dossier")
+
+        self.profile_id_card = ProfileIDCardPanel("student")
+        self.student_tabs.addTab(self.profile_id_card, "🪪 ID Card")
 
         self.tab_exams = self.create_student_exams_tab()
         self.student_tabs.addTab(self.tab_exams, "📊 Subject Marks && Transcripts")
@@ -1298,6 +1302,7 @@ class StudentManagementView(QWidget):
         self.populate_student_attendance(student)
         self.populate_student_fees(student)
         self.populate_student_progression(student)
+        self.profile_id_card.set_record(student)
 
         self.student_tabs.setCurrentIndex(0)
         self.sub_stack.setCurrentIndex(5)
