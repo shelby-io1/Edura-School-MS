@@ -3,27 +3,26 @@ Attendance Module for School Management System.
 Redesigned with date navigators, attendance statistics, and modern table cells.
 """
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QFrame, QTableWidget, QTableWidgetItem, QHeaderView, QComboBox,
-    QMessageBox
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QTableWidget, QTableWidgetItem,
+    QHeaderView, QComboBox, QMessageBox, QRadioButton, QButtonGroup,
 )
-from PySide6.QtGui import QFont, QColor
 from PySide6.QtCore import Qt, Signal
 import core.theme as theme
 import core.database as db
-from core.widgets import ModernCard, StatusBadge, PageHeader, PaginationBar
+from core.widgets import ModernCard, PageHeader, PaginationBar
 from datetime import date, timedelta
 
 
 class AttendanceView(QWidget):
     back_requested = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, register_type: str = "students"):
         super().__init__(parent)
+        self.is_staff_register = register_type.lower() == "staff"
         self.current_date = date.today()
-        self.attendance_students = []
+        self.attendance_records = []
         self.attendance_status = {}
-        self.status_combos = {}
+        self.status_radios = {}
         self.init_ui()
 
     def init_ui(self):
@@ -34,8 +33,9 @@ class AttendanceView(QWidget):
 
         # Header Bar
         header = PageHeader(
-            "Daily Student Attendance Register",
-            "Record presence, absences, and official leaves across all school grades"
+            "Daily Staff Attendance Register" if self.is_staff_register else "Daily Student Attendance Register",
+            "Mark each staff member Present, Absent, or on Leave" if self.is_staff_register
+            else "Mark each student Present, Absent, or on Leave by class"
         )
         btn_all_present = theme.create_outline_button("✓ Mark All Present")
         btn_all_present.setFixedHeight(38)
@@ -57,12 +57,15 @@ class AttendanceView(QWidget):
 
         cls_lbl = QLabel("Class Grade:")
         cls_lbl.setFont(theme.font_bold())
-        ctrl_lay.addWidget(cls_lbl)
+        self.class_label = cls_lbl
+        if not self.is_staff_register:
+            ctrl_lay.addWidget(cls_lbl)
 
         self.class_selector = QComboBox()
         self.class_selector.addItems([f"Class {i}" for i in range(1, 11)])
         self.class_selector.currentIndexChanged.connect(self.load_attendance)
-        ctrl_lay.addWidget(self.class_selector)
+        if not self.is_staff_register:
+            ctrl_lay.addWidget(self.class_selector)
 
         ctrl_lay.addSpacing(10)
 
@@ -93,7 +96,7 @@ class AttendanceView(QWidget):
         self.stats_lbl = QLabel("Present: 0 | Absent: 0")
         self.stats_lbl.setFont(theme.font_small())
         self.stats_lbl.setStyleSheet(f"""
-            background-color: #F1F5F9;
+            background-color: {theme.SURFACE_MUTED};
             color: {theme.TEXT_PRIMARY};
             border-radius: 6px;
             padding: 6px 12px;
@@ -109,7 +112,7 @@ class AttendanceView(QWidget):
         t_lay.setContentsMargins(16, 16, 16, 16)
 
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Admission #", "Student Full Name", "Father Name", "Attendance Status"])
+        self.table.setHorizontalHeaderLabels(["Admission #", "Student Full Name", "Father Name", "Present | Absent | Leave"])
         theme.format_table(self.table, 46)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
 
@@ -120,10 +123,10 @@ class AttendanceView(QWidget):
         a_hdr.setSectionResizeMode(3, QHeaderView.Interactive)
         self.table.setColumnWidth(0, 125)
         self.table.setColumnWidth(2, 180)
-        self.table.setColumnWidth(3, 180)
+        self.table.setColumnWidth(3, 340)
         t_lay.addWidget(self.table)
 
-        self.attendance_pager = PaginationBar(50, "students")
+        self.attendance_pager = PaginationBar(50, "records")
         self.attendance_pager.page_changed.connect(self._render_attendance_page)
         t_lay.addWidget(self.attendance_pager)
 
@@ -150,88 +153,129 @@ class AttendanceView(QWidget):
         self.date_lbl.setText(self.current_date.strftime("%A, %d %B %Y"))
 
     def load_attendance(self, *_args):
-        cls = self.class_selector.currentText().replace("Class ", "")
         date_str = self.current_date.isoformat()
-        self.attendance_students = [s for s in db.get_all_students() if s.class_name == cls]
-        existing_att = db.get_attendance_for_class(date_str, cls)
+        if self.is_staff_register:
+            self.attendance_records = [
+                staff for staff in db.get_all_staff()
+                if str(staff.status).upper() == "ACTIVE"
+            ]
+            existing_att = db.get_staff_attendance_for_date(date_str)
+            self.table.setHorizontalHeaderLabels(
+                ["Staff ID", "Staff Name", "Department", "Present | Absent | Leave"]
+            )
+            self.attendance_pager.item_label = "staff members"
+        else:
+            cls = self.class_selector.currentText().replace("Class ", "")
+            self.attendance_records = [
+                student for student in db.get_all_students()
+                if student.class_name == cls and str(student.status).upper() == "ENROLLED"
+            ]
+            existing_att = db.get_attendance_for_class(date_str, cls)
+            self.table.setHorizontalHeaderLabels(
+                ["Admission #", "Student Full Name", "Father Name", "Present | Absent | Leave"]
+            )
+            self.attendance_pager.item_label = "students"
 
         self.attendance_status = {}
-        for s in self.attendance_students:
-            status = existing_att.get(s.admission_no, "PRESENT")
-            self.attendance_status[s.admission_no] = str(status).upper()
+        for record in self.attendance_records:
+            record_id = record.staff_id if self.is_staff_register else record.admission_no
+            status = existing_att.get(record_id, "UNMARKED")
+            self.attendance_status[record_id] = str(status).upper()
 
         self.attendance_pager.reset()
         self._render_attendance_page()
 
     def _render_attendance_page(self, _page=None):
-        students = self.attendance_students
-        self.attendance_pager.set_total(len(students))
+        records = self.attendance_records
+        self.attendance_pager.set_total(len(records))
         page_size = self.attendance_pager.page_size
         start = self.attendance_pager.page * page_size
-        page_rows = students[start:start + page_size]
+        page_rows = records[start:start + page_size]
 
         self.table.setUpdatesEnabled(False)
         self.table.setRowCount(len(page_rows))
-        self.status_combos = {}
+        self.status_radios = {}
 
-        for row, s in enumerate(page_rows):
-            item_adm = QTableWidgetItem(s.admission_no)
+        for row, record in enumerate(page_rows):
+            record_id = record.staff_id if self.is_staff_register else record.admission_no
+            full_name = record.get_full_name()
+            secondary = record.staff_type if self.is_staff_register else record.father_name
+            item_adm = QTableWidgetItem(record_id)
             item_adm.setTextAlignment(Qt.AlignCenter)
             self.table.setItem(row, 0, item_adm)
-            self.table.setItem(row, 1, QTableWidgetItem(s.get_full_name()))
-            self.table.setItem(row, 2, QTableWidgetItem(s.father_name))
+            self.table.setItem(row, 1, QTableWidgetItem(full_name))
+            self.table.setItem(row, 2, QTableWidgetItem(secondary))
 
-            status = self.attendance_status.get(s.admission_no, "PRESENT")
-            combo = theme.create_table_combobox(["PRESENT", "ABSENT", "LEAVE", "LATE"], status)
-            combo.currentTextChanged.connect(
-                lambda text, adm=s.admission_no: self._on_attendance_status_changed(adm, text)
-            )
+            status = self.attendance_status.get(record_id, "UNMARKED")
+            cell = QWidget()
+            options_lay = QHBoxLayout(cell)
+            options_lay.setContentsMargins(8, 0, 4, 0)
+            options_lay.setSpacing(12)
+            group = QButtonGroup(cell)
+            group.setExclusive(True)
+            radios = {}
+            selected_status = "PRESENT" if status == "LATE" else status
+            for label, value in (("Present", "PRESENT"), ("Absent", "ABSENT"), ("Leave", "LEAVE")):
+                radio = QRadioButton(label)
+                radio.setStyleSheet(
+                    f"QRadioButton {{ color: {theme.TEXT_PRIMARY}; spacing: 5px; }}"
+                    f"QRadioButton:checked {{ color: {theme.PRIMARY}; font-weight: 700; }}"
+                    f"QRadioButton::indicator {{ width: 15px; height: 15px; "
+                    "border: 2px solid #94A3B8; border-radius: 8px; background: white; }"
+                    f"QRadioButton::indicator:checked {{ border-color: {theme.PRIMARY}; "
+                    f"background-color: {theme.PRIMARY}; }}"
+                )
+                radio.setChecked(selected_status == value)
+                radio.toggled.connect(
+                    lambda checked, rid=record_id, selected=value:
+                    self._on_attendance_status_changed(rid, selected) if checked else None
+                )
+                group.addButton(radio)
+                options_lay.addWidget(radio)
+                radios[value] = radio
 
-            self.status_combos[s.admission_no] = combo
-            self.table.setCellWidget(row, 3, theme.create_cell_widget(combo))
+            options_lay.addStretch(1)
+            self.status_radios[record_id] = radios
+            self.table.setCellWidget(row, 3, cell)
         self.table.setUpdatesEnabled(True)
         self.update_stats()
 
-    def _on_attendance_status_changed(self, admission_no: str, status: str):
-        self.attendance_status[admission_no] = status.upper()
+    def _on_attendance_status_changed(self, record_id: str, status: str):
+        self.attendance_status[record_id] = status
         self.update_stats()
 
     def update_stats(self):
-        p_count = 0
-        a_count = 0
-        l_count = 0
-        late_count = 0
+        p_count = a_count = l_count = 0
         for status in self.attendance_status.values():
-            if status == "PRESENT":
+            if status in ("PRESENT", "LATE"):
                 p_count += 1
             elif status == "ABSENT":
                 a_count += 1
             elif status == "LEAVE":
                 l_count += 1
-            else:
-                late_count += 1
         total = len(self.attendance_status)
+        marked = sum(1 for status in self.attendance_status.values() if status != "UNMARKED")
         rate = (p_count / total * 100) if total > 0 else 0
         self.stats_lbl.setText(
-            f"Enrolled: {total}  |  Present: {p_count} ({rate:.1f}%)  |  Absent: {a_count}  |  Leave: {l_count}"
+            f"Marked: {marked}/{total}  |  Present: {p_count} "
+            f"({rate:.1f}%)  |  Absent: {a_count}  |  Leave: {l_count}"
         )
 
     def mark_all_present(self):
-        for admission_no in self.attendance_status:
-            self.attendance_status[admission_no] = "PRESENT"
-        for combo in self.status_combos.values():
-            combo.blockSignals(True)
-            combo.setCurrentText("PRESENT")
-            combo.blockSignals(False)
+        for record_id in self.attendance_status:
+            self.attendance_status[record_id] = "PRESENT"
+        for radios in self.status_radios.values():
+            radios["PRESENT"].setChecked(True)
         self.update_stats()
 
     def save_attendance(self):
-        cls = self.class_selector.currentText().replace("Class ", "")
         date_str = self.current_date.isoformat()
-        for adm_no, status in self.attendance_status.items():
-            db.save_student_attendance(date_str, adm_no, status)
+        register_type = "staff" if self.is_staff_register else "students"
+        db.save_attendance_register(date_str, register_type, self.attendance_status)
+        count = sum(1 for status in self.attendance_status.values() if status != "UNMARKED")
+        register_name = "staff" if self.is_staff_register else self.class_selector.currentText()
 
         QMessageBox.information(
             self, "Attendance Saved",
-            f"Successfully updated attendance records for {len(self.attendance_status)} students of Class {cls} on {date_str}!"
+            f"Saved {count} marked {register_name} attendance records for {date_str}."
         )

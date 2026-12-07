@@ -3,13 +3,8 @@ Staff Management Module for School Management System.
 Redesigned with ModernCard containers, StatusBadge chips, and unified Enterprise registration forms.
 """
 from typing import Optional
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QFrame, QTableWidget, QTableWidgetItem, QHeaderView, QLineEdit,
-    QComboBox, QDialog, QMessageBox, QDoubleSpinBox,
-    QScrollArea, QGridLayout, QStackedWidget, QTabWidget
-)
-from PySide6.QtGui import QFont, QColor
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QTableWidget, QTableWidgetItem, QHeaderView, QLineEdit, QComboBox, QMessageBox, QDoubleSpinBox, QScrollArea, QGridLayout, QStackedWidget, QTabWidget
+from PySide6.QtGui import QFont
 from PySide6.QtCore import Qt, Signal, QTimer
 import core.theme as theme
 import core.database as db
@@ -19,7 +14,7 @@ from core.widgets import (
     FormHeaderCard, FormSectionHeader, FormFieldGroup, MetricCard
 )
 from modules.profile_card_panel import ProfileIDCardPanel
-from datetime import date, datetime
+from datetime import date
 
 
 class StaffAdmissionForm(QWidget):
@@ -90,7 +85,7 @@ class StaffAdmissionForm(QWidget):
         if self.staff:
             self.id_input.setText(self.staff.staff_id)
             self.id_input.setReadOnly(True)
-            self.id_input.setStyleSheet("QLineEdit { background-color: #F8FAFC; color: #64748B; border: 1.5px solid #E2E8F0; border-radius: 8px; padding: 0 12px; }")
+            self.id_input.setStyleSheet(f"QLineEdit {{ background-color: {theme.SURFACE_MUTED}; color: {theme.TEXT_SECONDARY}; border: 1.5px solid {theme.BORDER_COLOR}; border-radius: 8px; padding: 0 12px; }}")
         else:
             self.id_input.setText(db.generate_random_staff_id())
         grid1.addWidget(FormFieldGroup("Staff / Employee ID", self.id_input, required=True, helper_text="Unique institutional staff tracking code"), 0, 0)
@@ -288,21 +283,6 @@ class StaffAdmissionForm(QWidget):
         self.saved.emit(st)
 
 
-class StaffAdmissionDialog(QDialog):
-    """Dialog window embedding the unified StaffAdmissionForm for registering or editing staff."""
-    def __init__(self, staff: Optional[Staff] = None, parent=None):
-        super().__init__(parent)
-        title = f"Edit Faculty Record — {staff.get_full_name()} ({staff.staff_id})" if staff else "Register New Faculty / Staff Member"
-        self.setWindowTitle(title)
-        self.resize(850, 720)
-        theme.apply_page_background(self)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 12, 12, 12)
-
-        self.form = StaffAdmissionForm(parent=self, staff=staff)
-        self.form.saved.connect(self.accept)
-        self.form.cancelled.connect(self.reject)
-        lay.addWidget(self.form)
 
 
 class StaffManagementView(QWidget):
@@ -694,7 +674,7 @@ class StaffManagementView(QWidget):
         title_hbox.setSpacing(12)
         self.lbl_profile_name = QLabel("Faculty Member Name")
         self.lbl_profile_name.setFont(QFont(theme.FONT_FAMILY, 18, QFont.Bold))
-        self.lbl_profile_name.setStyleSheet("color: #0F172A;")
+        self.lbl_profile_name.setStyleSheet(f"color: {theme.TEXT_PRIMARY};")
         title_hbox.addWidget(self.lbl_profile_name)
 
         self.badge_profile_status = StatusBadge("ACTIVE", "success")
@@ -717,7 +697,7 @@ class StaffManagementView(QWidget):
         badges_hbox.addWidget(self.badge_profile_incharge)
 
         self.lbl_profile_meta = QLabel("Contact: 0300-1234567  •  Email: teacher@excellence.edu.pk  •  Joined: 2024-08-15")
-        self.lbl_profile_meta.setStyleSheet("color: #64748B; font-size: 13px; font-weight: 500;")
+        self.lbl_profile_meta.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; font-size: 13px; font-weight: 500;")
         badges_hbox.addWidget(self.lbl_profile_meta)
         badges_hbox.addStretch()
         info_vbox.addLayout(badges_hbox)
@@ -771,7 +751,7 @@ class StaffManagementView(QWidget):
                 border: 1px solid {theme.PRIMARY};
             }}
             QTabBar::tab:hover:!selected {{
-                background: #F1F5F9;
+                background: {theme.SURFACE_MUTED};
                 color: {theme.TEXT_PRIMARY};
             }}
         """)
@@ -853,7 +833,7 @@ class StaffManagementView(QWidget):
 
         self.lbl_alloc_empty = QLabel("No courses or subjects allocated yet for this faculty member.")
         self.lbl_alloc_empty.setAlignment(Qt.AlignCenter)
-        self.lbl_alloc_empty.setStyleSheet("color: #64748B; font-size: 13px; font-weight: 500; padding: 24px;")
+        self.lbl_alloc_empty.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; font-size: 13px; font-weight: 500; padding: 24px;")
         c_lay.addWidget(self.lbl_alloc_empty)
 
         lay.addWidget(card)
@@ -951,7 +931,7 @@ class StaffManagementView(QWidget):
 
         self.lbl_rem_empty = QLabel("No pending tasks, reminders or institutional notices assigned to this staff member.")
         self.lbl_rem_empty.setAlignment(Qt.AlignCenter)
-        self.lbl_rem_empty.setStyleSheet("color: #64748B; font-size: 13px; font-weight: 500; padding: 24px;")
+        self.lbl_rem_empty.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; font-size: 13px; font-weight: 500; padding: 24px;")
         c_lay.addWidget(self.lbl_rem_empty)
 
         lay.addWidget(card)
@@ -1017,9 +997,9 @@ class StaffManagementView(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(4)
         lbl_title = QLabel(label.upper())
-        lbl_title.setStyleSheet("color: #64748B; font-size: 11px; font-weight: 700; letter-spacing: 0.5px;")
+        lbl_title.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; font-size: 11px; font-weight: 700; letter-spacing: 0.5px;")
         lbl_val = QLabel(str(value) if value and str(value).strip() else "—")
-        lbl_val.setStyleSheet("color: #0F172A; font-size: 14px; font-weight: 600;")
+        lbl_val.setStyleSheet(f"color: {theme.TEXT_PRIMARY}; font-size: 14px; font-weight: 600;")
         lbl_val.setWordWrap(True)
         lay.addWidget(lbl_title)
         lay.addWidget(lbl_val)

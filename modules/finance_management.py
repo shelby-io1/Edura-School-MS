@@ -2,18 +2,69 @@
 Finance & Payroll Module for School Management System.
 Redesigned with ModernCard containers, StatusBadge chips, and financial KPI metrics.
 """
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QFrame, QTableWidget, QTableWidgetItem, QHeaderView, QComboBox,
-    QDoubleSpinBox, QSpinBox, QLineEdit, QDialog, QFormLayout,
-    QMessageBox, QStackedWidget
-)
-from PySide6.QtGui import QFont, QColor
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QTableWidget, QTableWidgetItem, QHeaderView, QComboBox, QDoubleSpinBox, QSpinBox, QLineEdit, QDialog, QFormLayout, QMessageBox, QStackedWidget, QDateEdit
+from PySide6.QtGui import QFont
+from PySide6.QtCore import Qt, Signal, QDate
 import core.theme as theme
 import core.database as db
 from core.widgets import ModernCard, StatusBadge, MetricCard, PageHeader, PaginationBar
 from datetime import date
+
+
+class TransactionEntryDialog(QDialog):
+    """Captures the details needed to record a payment already received or sent."""
+
+    def __init__(self, title: str, amount: float, amount_label: str,
+                 amount_editable: bool = True, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setModal(True)
+        self.setMinimumWidth(430)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 20, 22, 18)
+        layout.setSpacing(14)
+
+        form = QFormLayout()
+        form.setSpacing(12)
+        self.amount_input = QDoubleSpinBox()
+        self.amount_input.setRange(0.01, 1000000000)
+        self.amount_input.setDecimals(2)
+        self.amount_input.setValue(max(0.01, float(amount)))
+        self.amount_input.setEnabled(amount_editable)
+        form.addRow(amount_label, self.amount_input)
+
+        self.date_input = QDateEdit()
+        self.date_input.setCalendarPopup(True)
+        self.date_input.setDisplayFormat("dd MMM yyyy")
+        self.date_input.setDate(QDate.currentDate())
+        form.addRow("Transaction date:", self.date_input)
+
+        self.method_input = QComboBox()
+        self.method_input.addItems(["Cash", "Bank Transfer", "Cheque", "Online", "Other"])
+        form.addRow("Payment method:", self.method_input)
+
+        self.reference_input = QLineEdit()
+        self.reference_input.setPlaceholderText("Receipt, cheque, or transfer reference (optional)")
+        form.addRow("Reference:", self.reference_input)
+        layout.addLayout(form)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        cancel = theme.create_outline_button("Cancel")
+        cancel.clicked.connect(self.reject)
+        save = theme.create_primary_button("Record Transaction")
+        save.clicked.connect(self.accept)
+        buttons.addWidget(cancel)
+        buttons.addWidget(save)
+        layout.addLayout(buttons)
+
+    def values(self):
+        return (
+            self.amount_input.value(),
+            self.date_input.date().toString("yyyy-MM-dd"),
+            self.method_input.currentText(),
+            self.reference_input.text().strip(),
+        )
 
 
 class FinanceManagementView(QWidget):
@@ -158,9 +209,6 @@ class FinanceManagementView(QWidget):
         layout.setContentsMargins(32, 24, 32, 24)
         layout.setSpacing(18)
 
-        header = PageHeader("Class Fee Collection Ledger", "Review monthly billing status and payment verification")
-        layout.addWidget(header)
-
         bar_card = ModernCard()
         b_lay = QHBoxLayout(bar_card)
         b_lay.setContentsMargins(20, 12, 20, 12)
@@ -175,16 +223,36 @@ class FinanceManagementView(QWidget):
         self.ledger_class_selector.currentIndexChanged.connect(self._on_ledger_class_changed)
         b_lay.addWidget(self.ledger_class_selector)
 
+        month_lbl = QLabel("Billing Month:")
+        month_lbl.setFont(theme.font_bold())
+        b_lay.addWidget(month_lbl)
+        self.ledger_month_edit = QDateEdit()
+        self.ledger_month_edit.setCalendarPopup(True)
+        self.ledger_month_edit.setDisplayFormat("MMMM yyyy")
+        self.ledger_month_edit.setDate(QDate.currentDate())
+        self.ledger_month_edit.dateChanged.connect(self._on_ledger_class_changed)
+        b_lay.addWidget(self.ledger_month_edit)
+
         b_lay.addStretch()
+        self.btn_issue_vouchers = theme.create_primary_button("Generate Monthly Vouchers")
+        self.btn_issue_vouchers.clicked.connect(self.issue_monthly_vouchers)
+        b_lay.addWidget(self.btn_issue_vouchers)
         layout.addWidget(bar_card)
+
+        header = PageHeader(
+            "Class Fee Collection Ledger",
+            "Issued vouchers, recorded payments, and outstanding balances",
+        )
+        layout.addWidget(header)
 
         table_card = ModernCard()
         t_lay = QVBoxLayout(table_card)
         t_lay.setContentsMargins(16, 16, 16, 16)
 
-        self.ledger_table = QTableWidget(0, 6)
+        self.ledger_table = QTableWidget(0, 7)
         self.ledger_table.setHorizontalHeaderLabels([
-            "Adm #", "Student Name", "Monthly Fee (PKR)", "Payment Status", "Payment Date", "Action"
+            "Adm #", "Student Name", "Billed (PKR)", "Paid (PKR)",
+            "Balance (PKR)", "Status", "Actions"
         ])
         theme.format_table(self.ledger_table, 46)
         self.ledger_table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -196,11 +264,12 @@ class FinanceManagementView(QWidget):
         l_hdr.setSectionResizeMode(3, QHeaderView.Interactive)
         l_hdr.setSectionResizeMode(4, QHeaderView.Interactive)
         l_hdr.setSectionResizeMode(5, QHeaderView.Interactive)
+        l_hdr.setSectionResizeMode(6, QHeaderView.Interactive)
         self.ledger_table.setColumnWidth(0, 125)
-        self.ledger_table.setColumnWidth(2, 160)
-        self.ledger_table.setColumnWidth(3, 155)
-        self.ledger_table.setColumnWidth(4, 135)
-        self.ledger_table.setColumnWidth(5, 140)
+        for col in (2, 3, 4):
+            self.ledger_table.setColumnWidth(col, 120)
+        self.ledger_table.setColumnWidth(5, 125)
+        self.ledger_table.setColumnWidth(6, 210)
         t_lay.addWidget(self.ledger_table)
 
         self.ledger_pager = PaginationBar(50, "students")
@@ -219,61 +288,93 @@ class FinanceManagementView(QWidget):
 
     def reload_fee_ledger(self, reset_page=True):
         cls = self.ledger_class_selector.currentText().replace("Class ", "")
-        self.ledger_students = [s for s in db.get_all_students() if s.class_name == cls]
-
-        tuition = float(db.get_app_data("fee_tuition", "5000"))
-        it_lab = float(db.get_app_data("fee_itlab", "1000"))
-        sports = float(db.get_app_data("fee_sports", "800"))
-        utilities = float(db.get_app_data("fee_utilities", "700"))
-        self.ledger_total_fee = tuition + it_lab + sports + utilities
-        self.ledger_month_key = date.today().strftime('%Y_%m')
+        self.ledger_month_key = self.ledger_month_edit.date().toString("yyyy_MM")
+        self.ledger_records = db.get_fee_ledger_for_class_month(
+            cls, self.ledger_month_key
+        )
 
         if reset_page:
             self.ledger_pager.reset()
         self._render_fee_ledger_page()
 
     def _render_fee_ledger_page(self, _page=None):
-        students = getattr(self, "ledger_students", [])
-        self.ledger_pager.set_total(len(students))
+        records = getattr(self, "ledger_records", [])
+        self.ledger_pager.set_total(len(records))
         page_size = self.ledger_pager.page_size
         start = self.ledger_pager.page * page_size
-        page_rows = students[start:start + page_size]
-        month_key = getattr(self, "ledger_month_key", date.today().strftime('%Y_%m'))
-        total_fee = getattr(self, "ledger_total_fee", 0.0)
+        page_rows = records[start:start + page_size]
 
         self.ledger_table.setUpdatesEnabled(False)
         self.ledger_table.setRowCount(len(page_rows))
-        for row, s in enumerate(page_rows):
-            status = db.get_app_data(f"fee_status_{s.admission_no}_{month_key}", "Pending")
-
-            item_adm = QTableWidgetItem(s.admission_no)
+        for row, record in enumerate(page_rows):
+            item_adm = QTableWidgetItem(record["admission_no"])
             item_adm.setTextAlignment(Qt.AlignCenter)
             self.ledger_table.setItem(row, 0, item_adm)
-            self.ledger_table.setItem(row, 1, QTableWidgetItem(s.get_full_name()))
-            self.ledger_table.setItem(row, 2, QTableWidgetItem(f"Rs. {total_fee:,.0f}"))
+            self.ledger_table.setItem(row, 1, QTableWidgetItem(record["full_name"]))
+            for col, key in ((2, "billed_amount"), (3, "paid_amount"), (4, "balance")):
+                amount = record[key]
+                value = "—" if col == 2 and record["voucher_id"] is None else f"Rs. {amount:,.2f}"
+                self.ledger_table.setItem(row, col, QTableWidgetItem(value))
 
-            badge = StatusBadge.from_status(status)
-            self.ledger_table.setCellWidget(row, 3, theme.create_cell_widget(badge))
-
-            pay_date = db.get_app_data(f"fee_date_{s.admission_no}_{month_key}", "-")
-            self.ledger_table.setItem(row, 4, QTableWidgetItem(pay_date))
-
-            btn_text = "Mark Paid" if status == "Pending" else "Mark Pending"
-            btn_var = "primary" if status == "Pending" else "outline"
-            btn_toggle = theme.create_table_button(btn_text, btn_var)
-            btn_toggle.clicked.connect(lambda _, adm=s.admission_no, cur=status: self.toggle_fee_status(adm, cur))
-            self.ledger_table.setCellWidget(row, 5, theme.create_cell_widget(btn_toggle))
+            badge = StatusBadge.from_status(record["status"])
+            self.ledger_table.setCellWidget(row, 5, theme.create_cell_widget(badge))
+            action_buttons = []
+            if record["voucher_id"] is not None and record["balance"] > 0.005:
+                btn_pay = theme.create_table_button("Record Payment", "primary")
+                btn_pay.clicked.connect(
+                    lambda _, r=dict(record): self.record_fee_payment_for(r)
+                )
+                action_buttons.append(btn_pay)
+            if record["voucher_id"] is not None and record["paid_amount"] > 0:
+                btn_history = theme.create_table_button("Payment History", "outline")
+                btn_history.clicked.connect(
+                    lambda _, r=dict(record): self.show_fee_payment_history(r)
+                )
+                action_buttons.append(btn_history)
+            if not action_buttons:
+                action_buttons.append(QLabel("Generate voucher to bill"))
+            self.ledger_table.setCellWidget(
+                row, 6, theme.create_cell_widget(*action_buttons)
+            )
         self.ledger_table.setUpdatesEnabled(True)
 
-    def toggle_fee_status(self, admission_no: str, current_status: str):
-        month_key = date.today().strftime('%Y_%m')
-        key = f"fee_status_{admission_no}_{month_key}"
-        date_key = f"fee_date_{admission_no}_{month_key}"
-
-        new_status = "Paid" if current_status == "Pending" else "Pending"
-        db.save_app_data(key, new_status)
-        db.save_app_data(date_key, date.today().isoformat() if new_status == "Paid" else "-")
+    def issue_monthly_vouchers(self):
+        cls = self.ledger_class_selector.currentText().replace("Class ", "")
+        result = db.create_fee_vouchers_for_class(cls, self.ledger_month_key)
         self.reload_fee_ledger(reset_page=False)
+        QMessageBox.information(
+            self, "Monthly Vouchers",
+            f"Created {result['created']} voucher(s) for Class {cls}. "
+            f"{result['existing']} already existed and were left unchanged.",
+        )
+
+    def record_fee_payment_for(self, record: dict):
+        dialog = TransactionEntryDialog(
+            f"Record Fee Payment — {record['admission_no']}",
+            record["balance"], "Payment amount (PKR):", parent=self,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        amount, paid_at, method, reference = dialog.values()
+        try:
+            db.record_fee_payment(
+                record["voucher_id"], amount, paid_at, method, reference
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Payment Not Recorded", str(exc))
+            return
+        self.reload_fee_ledger(reset_page=False)
+
+    def show_fee_payment_history(self, record: dict):
+        payments = db.get_fee_payments(record["voucher_id"])
+        details = "\n".join(
+            f"{item['paid_at']} · Rs. {item['amount']:,.2f} · {item['method']}"
+            + (f" · Ref: {item['reference']}" if item["reference"] else "")
+            for item in payments
+        ) or "No payment transactions recorded."
+        QMessageBox.information(
+            self, f"Payments — {record['admission_no']}", details
+        )
 
     # --- 3. FEE CONFIG VIEW ---
     def create_fee_config_view(self) -> QWidget:
@@ -357,13 +458,28 @@ class FinanceManagementView(QWidget):
         layout.setContentsMargins(32, 24, 32, 24)
         layout.setSpacing(18)
 
-        header = PageHeader("Staff Payroll Disbursements", "Monthly faculty compensation records and official payslips")
-        btn_disburse_all = theme.create_primary_button("Disburse All Salaries")
-        btn_disburse_all.setFixedHeight(38)
-        btn_disburse_all.clicked.connect(self.disburse_all_salaries)
-        header.add_action(btn_disburse_all)
-
+        header = PageHeader(
+            "Staff Payroll Disbursements",
+            "Record salary payments with an amount, date, method, and transaction reference",
+        )
         layout.addWidget(header)
+
+        payroll_controls = ModernCard()
+        controls_lay = QHBoxLayout(payroll_controls)
+        controls_lay.setContentsMargins(20, 12, 20, 12)
+        controls_lay.setSpacing(12)
+        controls_lay.addWidget(QLabel("Pay Month:"))
+        self.payroll_month_edit = QDateEdit()
+        self.payroll_month_edit.setCalendarPopup(True)
+        self.payroll_month_edit.setDisplayFormat("MMMM yyyy")
+        self.payroll_month_edit.setDate(QDate.currentDate())
+        self.payroll_month_edit.dateChanged.connect(self._on_payroll_month_changed)
+        controls_lay.addWidget(self.payroll_month_edit)
+        controls_lay.addStretch()
+        self.btn_payroll_batch = theme.create_primary_button("Record Payroll Batch")
+        self.btn_payroll_batch.clicked.connect(self.record_payroll_batch)
+        controls_lay.addWidget(self.btn_payroll_batch)
+        layout.addWidget(payroll_controls)
 
         table_card = ModernCard()
         t_lay = QVBoxLayout(table_card)
@@ -402,11 +518,17 @@ class FinanceManagementView(QWidget):
         self.stack.setCurrentIndex(3)
 
     def reload_payroll(self, reset_page=True):
-        self.payroll_staff = db.get_all_staff()
-        self.payroll_month_key = date.today().strftime('%Y_%m')
+        self.payroll_staff = [
+            staff for staff in db.get_all_staff()
+            if str(staff.status).upper() == "ACTIVE"
+        ]
+        self.payroll_month_key = self.payroll_month_edit.date().toString("yyyy_MM")
         if reset_page:
             self.payroll_pager.reset()
         self._render_payroll_page()
+
+    def _on_payroll_month_changed(self, *_args):
+        self.reload_payroll(reset_page=True)
 
     def _render_payroll_page(self, _page=None):
         staff_list = getattr(self, "payroll_staff", [])
@@ -415,11 +537,13 @@ class FinanceManagementView(QWidget):
         start = self.payroll_pager.page * page_size
         page_rows = staff_list[start:start + page_size]
         month_key = getattr(self, "payroll_month_key", date.today().strftime('%Y_%m'))
+        disbursements = db.get_payroll_disbursements(month_key)
 
         self.payroll_table.setUpdatesEnabled(False)
         self.payroll_table.setRowCount(len(page_rows))
         for row, st in enumerate(page_rows):
-            status = db.get_app_data(f"payroll_status_{st.staff_id}_{month_key}", "Pending")
+            payment = disbursements.get(st.staff_id)
+            status = "Disbursed" if payment else "Pending"
 
             self.payroll_table.setItem(row, 0, QTableWidgetItem(st.staff_id))
             self.payroll_table.setItem(row, 1, QTableWidgetItem(st.get_full_name()))
@@ -432,35 +556,107 @@ class FinanceManagementView(QWidget):
             st_badge = StatusBadge.from_status(status)
             self.payroll_table.setCellWidget(row, 4, theme.create_cell_widget(st_badge))
 
-            btn_slip = theme.create_table_button("View Slip", "outline")
-            btn_slip.clicked.connect(lambda _, s=st: self.show_salary_slip(s))
-            self.payroll_table.setCellWidget(row, 5, theme.create_cell_widget(btn_slip))
+            if payment:
+                btn_action = theme.create_table_button("View Payment", "outline")
+                btn_action.clicked.connect(
+                    lambda _, s=st, p=dict(payment): self.show_salary_slip(s, p)
+                )
+            else:
+                btn_action = theme.create_table_button("Record Pay", "primary")
+                btn_action.clicked.connect(lambda _, s=st: self.record_staff_pay(s))
+            self.payroll_table.setCellWidget(row, 5, theme.create_cell_widget(btn_action))
         self.payroll_table.setUpdatesEnabled(True)
 
-    def disburse_all_salaries(self):
-        staff_list = db.get_all_staff()
-        month_key = date.today().strftime('%Y_%m')
-        for st in staff_list:
-            db.save_app_data(f"payroll_status_{st.staff_id}_{month_key}", "Disbursed")
-        QMessageBox.information(self, "Payroll Completed", f"Salaries disbursed for all {len(staff_list)} staff members!")
-        self.reload_payroll(reset_page=False)
+    def record_staff_pay(self, staff):
+        if float(staff.salary) <= 0:
+            QMessageBox.warning(
+                self, "Payroll Not Recorded",
+                "Set this staff member's monthly salary to a positive amount before recording a payment.",
+            )
+            return
+        month_key = self.payroll_month_edit.date().toString("yyyy_MM")
+        dialog = TransactionEntryDialog(
+            f"Record Salary — {staff.get_full_name()}",
+            float(staff.salary), "Amount paid (PKR):", parent=self,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        amount, paid_at, method, reference = dialog.values()
+        try:
+            result = db.record_payroll_batch(
+                month_key,
+                [{"staff_id": staff.staff_id, "amount": amount}],
+                paid_at, method, reference,
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Payroll Not Recorded", str(exc))
+            return
+        if result["created"]:
+            self.reload_payroll(reset_page=False)
+            QMessageBox.information(self, "Payroll Recorded", "Salary transaction recorded.")
+        else:
+            QMessageBox.information(self, "Already Recorded", "This staff member already has a payroll transaction for this month.")
 
-    def show_salary_slip(self, st):
-        month = date.today().strftime("%B %Y")
+    def record_payroll_batch(self):
+        month_key = self.payroll_month_edit.date().toString("yyyy_MM")
+        existing = db.get_payroll_disbursements(month_key)
+        pending = [staff for staff in self.payroll_staff if staff.staff_id not in existing]
+        if not pending:
+            QMessageBox.information(self, "Payroll Complete", "All active staff already have a recorded disbursement for this month.")
+            return
+        total = sum(float(staff.salary) for staff in pending)
+        if any(float(staff.salary) <= 0 for staff in pending):
+            QMessageBox.warning(
+                self, "Payroll Not Recorded",
+                "Every staff member in a payroll batch must have a salary greater than zero. "
+                "Update staff salary records or record eligible staff individually.",
+            )
+            return
+        dialog = TransactionEntryDialog(
+            f"Record Payroll Batch — {self.payroll_month_edit.date().toString('MMMM yyyy')}",
+            total, f"Batch total for {len(pending)} staff (PKR):", amount_editable=False,
+            parent=self,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        _, paid_at, method, reference = dialog.values()
+        answer = QMessageBox.question(
+            self, "Confirm Payroll Records",
+            f"Record {len(pending)} salary disbursement(s), totaling Rs. {total:,.2f}, "
+            f"as paid by {method} on {paid_at}?",
+            QMessageBox.Yes | QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            result = db.record_payroll_batch(
+                month_key,
+                [{"staff_id": staff.staff_id, "amount": float(staff.salary)} for staff in pending],
+                paid_at, method, reference,
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Payroll Not Recorded", str(exc))
+            return
+        self.reload_payroll(reset_page=False)
+        QMessageBox.information(
+            self, "Payroll Batch Recorded",
+            f"Recorded {result['created']} salary transaction(s). "
+            f"{result['existing']} were already recorded.",
+        )
+
+    def show_salary_slip(self, st, payment):
+        month = date.fromisoformat(f"{payment['pay_month'].replace('_', '-')}-01").strftime("%B %Y")
         school_name = db.get_app_data("systemName", "EXCELLENCE SCHOOL SYSTEM").upper()
         QMessageBox.information(
-            self, f"Salary Slip - {st.get_full_name()}",
-            f"{school_name} - OFFICIAL PAYSLIP\n\n"
+            self, f"Salary Payment — {st.get_full_name()}",
+            f"{school_name} — PAYROLL RECEIPT\n\n"
             f"Employee: {st.get_full_name()} (ID: {st.staff_id})\n"
             f"Department: {st.staff_type} | Designation: {st.designation}\n"
-            f"Pay Period: {month}\n"
-            f"----------------------------------------\n"
-            f"Basic Salary: Rs. {st.salary:,.0f}\n"
-            f"Allowances: Rs. 0\n"
-            f"Deductions: Rs. 0\n"
-            f"----------------------------------------\n"
-            f"NET SALARY DISBURSED: Rs. {st.salary:,.0f}\n"
-            f"Disbursement Mode: Direct Bank Deposit"
+            f"Pay period: {month}\n"
+            f"Amount recorded: Rs. {payment['amount']:,.2f}\n"
+            f"Date: {payment['disbursed_at']}\n"
+            f"Method: {payment['method']}\n"
+            f"Reference: {payment['reference'] or '—'}",
         )
 
     # --- 5. FINANCIAL DASHBOARD VIEW ---
@@ -470,7 +666,7 @@ class FinanceManagementView(QWidget):
         layout.setContentsMargins(32, 24, 32, 24)
         layout.setSpacing(18)
 
-        header = PageHeader("Financial Summary & Operating Margins", "Monthly revenue projection against faculty payroll liabilities")
+        header = PageHeader("Financial Summary & Operating Margins", "Actual fee receipts and payroll transactions recorded this month")
         layout.addWidget(header)
 
         self.pnl_container = QWidget()
@@ -486,29 +682,29 @@ class FinanceManagementView(QWidget):
             if item.widget():
                 item.widget().deleteLater()
 
-        students = db.get_all_students()
-        staff_list = db.get_all_staff()
-
-        tuition = float(db.get_app_data("fee_tuition", "5000"))
-        it_lab = float(db.get_app_data("fee_itlab", "1000"))
-        sports = float(db.get_app_data("fee_sports", "800"))
-        utilities = float(db.get_app_data("fee_utilities", "700"))
-        total_monthly_fee = tuition + it_lab + sports + utilities
-
-        total_income = len(students) * total_monthly_fee
-        total_payroll = sum(st.salary for st in staff_list)
-        net_surplus = total_income - total_payroll
+        month_key = date.today().strftime("%Y_%m")
+        month_label = date.today().strftime("%B %Y")
+        summary = db.get_finance_month_summary(month_key)
 
         kpi_row = QHBoxLayout()
         kpi_row.setSpacing(16)
 
-        m1 = MetricCard("Projected Inflow", f"Rs. {total_income:,.0f}", "💰", theme.PRIMARY, theme.PRIMARY_LIGHT, f"{len(students)} Students")
-        m2 = MetricCard("Payroll Liabilities", f"Rs. {total_payroll:,.0f}", "👥", theme.DANGER, theme.DANGER_LIGHT, f"{len(staff_list)} Employees")
-        m3 = MetricCard("Operating Surplus", f"Rs. {net_surplus:,.0f}", "📈", theme.SECONDARY, theme.SECONDARY_LIGHT, "Net Institutional Margin")
+        m1 = MetricCard("Fees Collected", f"Rs. {summary['collected']:,.2f}", "💰", theme.PRIMARY, theme.PRIMARY_LIGHT, month_label)
+        m2 = MetricCard("Payroll Disbursed", f"Rs. {summary['payroll_paid']:,.2f}", "👥", theme.DANGER, theme.DANGER_LIGHT, month_label)
+        m3 = MetricCard("Net Cashflow", f"Rs. {summary['net_cashflow']:,.2f}", "📈", theme.SECONDARY, theme.SECONDARY_LIGHT, "Recorded transactions")
 
         kpi_row.addWidget(m1)
         kpi_row.addWidget(m2)
         kpi_row.addWidget(m3)
         self.pnl_lay.addLayout(kpi_row)
+
+        detail = QLabel(
+            f"For {month_label}: Rs. {summary['billed']:,.2f} billed from issued vouchers; "
+            f"Rs. {summary['outstanding']:,.2f} remains outstanding. "
+            "Only recorded vouchers, fee payments, and payroll disbursements are included."
+        )
+        detail.setWordWrap(True)
+        detail.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; padding: 8px 2px;")
+        self.pnl_lay.addWidget(detail)
 
         self.stack.setCurrentIndex(4)

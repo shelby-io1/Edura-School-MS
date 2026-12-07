@@ -1,8 +1,7 @@
 """
 Domain models for the School Management System.
 """
-from dataclasses import dataclass, field
-from typing import Optional
+from dataclasses import dataclass
 
 
 @dataclass

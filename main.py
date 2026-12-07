@@ -4,19 +4,17 @@ Features collapsible sidebar navigation groups with nested sub-modules and deep 
 """
 import sys
 import os
-from typing import Dict, Optional
-from datetime import date
-from PySide6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QStackedWidget, QLabel, QPushButton, QScrollArea, QFrame, QMessageBox,
-    QSizePolicy
-)
-from PySide6.QtGui import QFont, QPixmap, QIcon
+from typing import Dict
+from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QStackedWidget, QLabel, QPushButton, QScrollArea, QFrame, QSizePolicy
+from PySide6.QtGui import QFont, QPixmap
 from PySide6.QtCore import Qt
 
 import core.theme as theme
 import core.database as db
-from core.widgets import StatusBadge, CollapsibleNavGroup, SubNavButton, CollapsibleNavSection, LogoutModalOverlay
+from core.widgets import (
+    CollapsibleNavSection, DialogCardStyleFilter, LogoutModalOverlay,
+    NonFocusedControlWheelGuard,
+)
 from modules.login import LoginView
 from modules.dashboard import DashboardView
 from modules.student_management import StudentManagementView
@@ -49,9 +47,6 @@ class MainWindow(QMainWindow):
         self.current_user_role = None
         self.current_staff_id = None
         self.sidebar_sections: Dict[str, CollapsibleNavSection] = {}
-        self.standalone_buttons: Dict[str, QPushButton] = {}
-        self.nav_groups: Dict[str, CollapsibleNavGroup] = {}
-        self.sub_buttons: Dict[str, SubNavButton] = {}
 
         self.init_ui()
 
@@ -181,6 +176,7 @@ class MainWindow(QMainWindow):
         sec_students.add_option("Directory & Archives", "👥", "studentModule:directory")
         sec_students.add_option("New Admission Form", "📝", "studentModule:admission")
         sec_students.add_option("Class Browser (1-10)", "🏫", "studentModule:classes")
+        sec_students.add_option("Student Attendance", "📋", "studentAttendance")
         sec_students.add_option("Student ID Cards", "🆔", "idCards")
         self.nav_layout.addWidget(sec_students)
         self.sidebar_sections["STUDENTS"] = sec_students
@@ -188,6 +184,7 @@ class MainWindow(QMainWindow):
         # 3. FACULTY & STAFF
         sec_staff = CollapsibleNavSection("FACULTY & STAFF", self.navigate_to, self)
         sec_staff.add_option("Faculty Directory", "👨‍🏫", "staffModule:directory")
+        sec_staff.add_option("Staff Attendance", "📋", "staffAttendance")
         sec_staff.add_option("Faculty ID Cards", "🪪", "facultyCards")
         sec_staff.add_option("Register New Staff", "➕", "staffModule:register")
         self.nav_layout.addWidget(sec_staff)
@@ -198,7 +195,6 @@ class MainWindow(QMainWindow):
         sec_academic.add_option("Weekly Timetable", "📅", "academicModule:timetable")
         sec_academic.add_option("Curriculum Syllabus", "📖", "syllabus")
         sec_academic.add_option("Exam Results & Cards", "📊", "results")
-        sec_academic.add_option("Daily Attendance", "📋", "attendance")
         self.nav_layout.addWidget(sec_academic)
         self.sidebar_sections["ACADEMICS"] = sec_academic
 
@@ -222,7 +218,6 @@ class MainWindow(QMainWindow):
 
         # 7. CLASSROOM TOOLS
         sec_cls = CollapsibleNavSection("CLASSROOM TOOLS", self.navigate_to, self)
-        sec_cls.add_option("Daily Attendance", "📋", "attendance")
         sec_cls.add_option("Quizzes & Assessments", "✏️", "quizzes")
         sec_cls.add_option("Homework Assignments", "📝", "assignments")
         sec_cls.add_option("Curriculum Syllabus", "📖", "syllabus")
@@ -316,19 +311,6 @@ class MainWindow(QMainWindow):
         side_lay.addWidget(profile_dock)
         return sidebar
 
-    def add_section_header(self, title: str):
-        sec_lbl = QLabel(title)
-        sec_lbl.setFont(theme.font_small())
-        sec_lbl.setStyleSheet("""
-            color: #64748B;
-            font-weight: 700;
-            font-size: 10px;
-            letter-spacing: 0.8px;
-            padding-top: 10px;
-            padding-bottom: 4px;
-            padding-left: 8px;
-        """)
-        self.nav_layout.addWidget(sec_lbl)
 
     def update_sidebar_branding(self):
         school_name = db.get_app_data("systemName", "EXCELLENCE SCHOOL SYSTEM")
@@ -340,8 +322,8 @@ class MainWindow(QMainWindow):
         # 2. Update Sidebar Title & Emblem
         if hasattr(self, "sidebar_logo_lbl"):
             if logo_path and os.path.exists(logo_path):
-                pix = QPixmap(logo_path).scaled(36, 36, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                self.sidebar_logo_lbl.setPixmap(pix)
+                pix = QPixmap(logo_path)
+                self.sidebar_logo_lbl.setPixmap(theme.circular_pixmap(pix, 36))
             else:
                 self.sidebar_logo_lbl.setText("🏫")
                 self.sidebar_logo_lbl.setFont(QFont("Segoe UI Emoji", 24))
@@ -361,36 +343,6 @@ class MainWindow(QMainWindow):
         if hasattr(self, "view_faculty_cards") and hasattr(self.view_faculty_cards, "refresh_branding"):
             self.view_faculty_cards.refresh_branding()
 
-    def get_standalone_btn_style(self, is_active: bool) -> str:
-        if is_active:
-            return f"""
-                QPushButton {{
-                    background-color: {theme.PRIMARY};
-                    color: #FFFFFF;
-                    border-radius: 8px;
-                    text-align: left;
-                    padding-left: 12px;
-                    font-weight: 700;
-                    font-size: 12.5px;
-                    border: none;
-                }}
-            """
-        return f"""
-            QPushButton {{
-                background-color: transparent;
-                color: {theme.SIDEBAR_TEXT};
-                border-radius: 8px;
-                text-align: left;
-                padding-left: 12px;
-                font-size: 12.5px;
-                font-weight: 500;
-                border: none;
-            }}
-            QPushButton:hover {{
-                background-color: {theme.SIDEBAR_HOVER};
-                color: {theme.SIDEBAR_TEXT_ACTIVE};
-            }}
-        """
 
     def init_modules(self):
         self.view_login = LoginView()
@@ -423,8 +375,11 @@ class MainWindow(QMainWindow):
         self.view_reports = ReportsView()
         self.content_stack.addWidget(self.view_reports)
 
-        self.view_attendance = AttendanceView()
-        self.content_stack.addWidget(self.view_attendance)
+        self.view_student_attendance = AttendanceView(register_type="students")
+        self.content_stack.addWidget(self.view_student_attendance)
+
+        self.view_staff_attendance = AttendanceView(register_type="staff")
+        self.content_stack.addWidget(self.view_staff_attendance)
 
         self.view_quizzes = QuizzesView()
         self.content_stack.addWidget(self.view_quizzes)
@@ -475,7 +430,8 @@ class MainWindow(QMainWindow):
             "reportsModule:staff": "Reports / Faculty Breakdown",
             "reportsModule:attendance": "Reports / Attendance Audit",
             "reportsModule:finance": "Reports / Financial Audit",
-            "attendance": "Classroom / Daily Attendance",
+            "studentAttendance": "Students / Attendance Register",
+            "staffAttendance": "Faculty & Staff / Attendance Register",
             "quizzes": "Classroom / Quizzes & Tests",
             "assignments": "Classroom / Homework Assignments",
             "syllabus": "Classroom / Curriculum Syllabus",
@@ -495,7 +451,8 @@ class MainWindow(QMainWindow):
             "academicModule": self.view_academic,
             "financeModule": self.view_finance,
             "reportsModule": self.view_reports,
-            "attendance": self.view_attendance,
+            "studentAttendance": self.view_student_attendance,
+            "staffAttendance": self.view_staff_attendance,
             "quizzes": self.view_quizzes,
             "assignments": self.view_assignments,
             "reminders": self.view_reminders,
@@ -506,6 +463,14 @@ class MainWindow(QMainWindow):
         }
 
     def navigate_to(self, target_route: str):
+        if (
+            self.content_stack.currentWidget() is self.view_academic
+            and self.view_academic.timetable_is_active()
+            and target_route not in ("academicModule:timetable", "academicModule:schedule")
+            and not self.view_academic.timetable_widget.prepare_to_leave()
+        ):
+            return
+
         if target_route == "login":
             self.sidebar_widget.setVisible(False)
             self.view_login.reset_view()
@@ -552,6 +517,16 @@ class MainWindow(QMainWindow):
                 is_active = (r_key == target_route) or (r_key == parent_mod and not sub_route)
                 sec.set_btn_active(btn, is_active)
 
+    def closeEvent(self, event):
+        if (
+            self.content_stack.currentWidget() is self.view_academic
+            and self.view_academic.timetable_is_active()
+            and not self.view_academic.timetable_widget.prepare_to_leave()
+        ):
+            event.ignore()
+            return
+        super().closeEvent(event)
+
     def handle_login_success(self, role: str, staff_id: str):
         self.current_user_role = role
         self.current_staff_id = staff_id
@@ -582,6 +557,12 @@ class MainWindow(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+    wheel_guard = NonFocusedControlWheelGuard(app)
+    app.installEventFilter(wheel_guard)
+    dialog_style = DialogCardStyleFilter(app)
+    app.installEventFilter(dialog_style)
+    app._dialog_card_style_filter = dialog_style
+    db.initialize_database()
     app.setPalette(theme.create_light_palette())
     app.setStyleSheet(theme.GLOBAL_QSS)
 

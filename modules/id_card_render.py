@@ -257,30 +257,38 @@ def _draw_logo(painter, rect: QRectF, branding: CardBranding, on_dark=True):
 
 
 def _draw_photo(painter, rect: QRectF, student: Student):
+    diameter = min(rect.width(), rect.height())
+    photo_rect = QRectF(
+        rect.center().x() - diameter / 2,
+        rect.center().y() - diameter / 2,
+        diameter,
+        diameter,
+    )
     path = QPainterPath()
-    path.addRoundedRect(rect, 12, 12)
+    path.addEllipse(photo_rect)
     _reset_image_state(painter)
     painter.save()
     painter.setClipPath(path)
-    painter.fillRect(rect, QColor(theme.PRIMARY_LIGHT))
+    painter.fillRect(photo_rect, QColor(theme.PRIMARY_LIGHT))
     image = _cached_image(student.photo_path, _PHOTO_CACHE) if student else QImage()
     if not image.isNull():
-        painter.drawImage(rect, image, _cover_source(image, rect.width() / rect.height()))
+        painter.drawImage(photo_rect, image, _cover_source(image, 1.0))
     else:
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor("#CBD5E1"))
-        head_r = rect.width() * 0.155
-        head_y = rect.top() + rect.height() * 0.34
-        cx = rect.center().x()
+        head_r = diameter * 0.155
+        head_y = photo_rect.top() + diameter * 0.34
+        cx = photo_rect.center().x()
         painter.drawEllipse(QPointF(cx, head_y), head_r, head_r)
         painter.drawRoundedRect(
-            QRectF(cx - head_r * 1.9, head_y + head_r * 1.25, head_r * 3.8, head_r * 3.4),
+            QRectF(cx - head_r * 1.9, head_y + head_r * 1.25,
+                   head_r * 3.8, head_r * 3.4),
             head_r * 0.8, head_r * 0.8,
         )
     painter.restore()
     painter.setBrush(Qt.NoBrush)
     painter.setPen(QPen(QColor("#C7D2FE"), 3))
-    painter.drawRoundedRect(rect, 12, 12)
+    painter.drawEllipse(photo_rect)
 
 
 def _draw_seal(painter, rect: QRectF, branding: CardBranding, color="#FFFFFF"):
@@ -590,9 +598,6 @@ def _paint_portrait_front(painter, student, branding):
     status_fg, status_bg = _status_colors(status)
     _pill(painter, QRectF(380, 156, 112, 30), status, status_bg, status_fg, 11.5)
 
-    painter.setBrush(QColor("#FFFFFF"))
-    painter.setPen(Qt.NoPen)
-    painter.drawRoundedRect(QRectF(172, 146, 196, 238), 18, 18)
     _draw_photo(painter, QRectF(180, 154, 180, 222), student)
 
     _draw_fitted(painter, QRectF(38, 396, 464, 48), student.get_full_name(),

@@ -2,10 +2,7 @@
 Login module for School Management System.
 Modern, elegant single-admin sign-in card with soft elevation and clean inputs.
 """
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QFrame
-)
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit
 from PySide6.QtGui import QFont, QPixmap
 from PySide6.QtCore import Qt, Signal
 import os
@@ -160,8 +157,8 @@ class LoginView(QWidget):
         logo_path = db.get_app_data("logoPath", "")
         if hasattr(self, "logo_label"):
             if logo_path and os.path.exists(logo_path):
-                pix = QPixmap(logo_path).scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                self.logo_label.setPixmap(pix)
+                pix = QPixmap(logo_path)
+                self.logo_label.setPixmap(theme.circular_pixmap(pix, 64))
             else:
                 self.logo_label.setText("🏫")
                 self.logo_label.setFont(QFont("Segoe UI Emoji", 40))

@@ -2,11 +2,7 @@
 Dashboard Module for School Management System.
 Modern Slate & Indigo layout with MetricCard widgets, quick action tiles, and class breakdown.
 """
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QFrame, QTableWidget, QTableWidgetItem, QHeaderView, QScrollArea
-)
-from PySide6.QtGui import QFont, QColor
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QTableWidget, QTableWidgetItem, QHeaderView, QScrollArea
 from PySide6.QtCore import Qt, Signal
 import core.theme as theme
 import core.database as db
@@ -42,7 +38,7 @@ class DashboardView(QWidget):
         date_badge = QLabel(f"📅  {today_str}")
         date_badge.setFont(theme.font_small())
         date_badge.setStyleSheet(f"""
-            background-color: #F1F5F9;
+            background-color: {theme.SURFACE_MUTED};
             color: {theme.TEXT_SECONDARY};
             border-radius: 6px;
             padding: 5px 12px;
@@ -61,7 +57,7 @@ class DashboardView(QWidget):
 
         self.kpi_students = MetricCard("Total Students", "0", "👥", theme.PRIMARY, theme.PRIMARY_LIGHT, "100% Enrolled")
         self.kpi_staff = MetricCard("Faculty & Staff", "0", "👨‍🏫", theme.SECONDARY, theme.SECONDARY_LIGHT, "Active Directory")
-        self.kpi_attendance = MetricCard("Today's Attendance", "96.4%", "📅", "#8B5CF6", "#F5F3FF", "Classes 1-10")
+        self.kpi_attendance = MetricCard("Today's Attendance", "—", "📅", "#8B5CF6", "#F5F3FF", "Students and staff")
         self.kpi_finance = MetricCard("Monthly Tuition Dues", "Rs. 7.50M", "💰", theme.WARNING, theme.WARNING_LIGHT, "Projected Inflow")
 
         kpi_layout.addWidget(self.kpi_students)
@@ -85,8 +81,8 @@ class DashboardView(QWidget):
         btn_add_student.clicked.connect(lambda: self.navigate_requested.emit("studentModule:admission"))
         actions_lay.addWidget(btn_add_student)
 
-        btn_attendance = theme.create_secondary_button("Mark Daily Attendance")
-        btn_attendance.clicked.connect(lambda: self.navigate_requested.emit("attendance"))
+        btn_attendance = theme.create_secondary_button("Mark Student Attendance")
+        btn_attendance.clicked.connect(lambda: self.navigate_requested.emit("studentAttendance"))
         actions_lay.addWidget(btn_attendance)
 
         btn_finance = theme.create_outline_button("Student Fee Ledgers")
@@ -199,6 +195,19 @@ class DashboardView(QWidget):
         # Update metric cards
         self.kpi_students.set_value(f"{len(students):,}")
         self.kpi_staff.set_value(f"{len(staff_list):,}")
+
+        attendance = db.get_daily_attendance_summary(date.today().isoformat())
+        eligible = attendance["eligible"]
+        attended = attendance["present"] + attendance["late"]
+        attendance_rate = attended / eligible * 100 if eligible else 0
+        self.kpi_attendance.set_value(
+            f"{attendance_rate:.1f}%" if eligible and attendance["marked"] else "—"
+        )
+        self.kpi_attendance.set_trend(
+            f"{attended}/{eligible} present (incl. late) · "
+            f"{attendance['marked']}/{eligible} marked"
+            if eligible else "No active students or staff"
+        )
 
         tuition = float(db.get_app_data("fee_tuition", "5000"))
         it_lab = float(db.get_app_data("fee_itlab", "1000"))

@@ -1,15 +1,158 @@
 """
 Reusable modern UI components for School Management System.
-Includes MetricCard, StatusBadge, PageHeader, ModernSearchBar, CollapsibleNavGroup, and SubNavButton.
+Includes metric cards, status badges, page headers, navigation sections, and form helpers.
 """
-from typing import Optional, Dict
+from typing import Dict
 from PySide6.QtWidgets import (
     QWidget, QFrame, QLabel, QHBoxLayout, QVBoxLayout, QGridLayout,
-    QLineEdit, QPushButton
+    QLineEdit, QPushButton, QAbstractScrollArea, QAbstractSpinBox, QComboBox,
+    QApplication, QDialog, QFileDialog, QMessageBox,
 )
-from PySide6.QtGui import QFont, QColor, QCursor
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QFont, QCursor, QColor, QPalette, QPainterPath, QRegion
+from PySide6.QtCore import Qt, Signal, QEvent, QObject
 import core.theme as theme
+
+
+class _DialogChrome(QWidget):
+    """Small draggable header with a close action for frameless modal cards."""
+
+    def __init__(self, dialog: QDialog, show_title: bool):
+        super().__init__(dialog)
+        self.dialog = dialog
+        self._drag_offset = None
+        self.setStyleSheet("background: transparent; border: none;")
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        if show_title and dialog.windowTitle():
+            title = QLabel(dialog.windowTitle(), self)
+            title.setStyleSheet(
+                f"color: {theme.TEXT_PRIMARY}; font-size: 14px; font-weight: 700; "
+                "background: transparent; border: none;"
+            )
+            layout.addWidget(title)
+        layout.addStretch(1)
+        close = QPushButton("×", self)
+        close.setFixedSize(28, 28)
+        close.setCursor(QCursor(Qt.PointingHandCursor))
+        close.setToolTip("Close")
+        close.setStyleSheet(f"""
+            QPushButton {{
+                color: {theme.TEXT_SECONDARY}; background: transparent; border: none;
+                border-radius: 14px; font-size: 20px; font-weight: 400; padding: 0;
+            }}
+            QPushButton:hover {{ color: {theme.TEXT_PRIMARY}; background: {theme.SURFACE_MUTED}; }}
+        """)
+        close.clicked.connect(dialog.reject)
+        layout.addWidget(close)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._drag_offset = event.globalPosition().toPoint() - self.dialog.frameGeometry().topLeft()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._drag_offset is not None and event.buttons() & Qt.LeftButton:
+            self.dialog.move(event.globalPosition().toPoint() - self._drag_offset)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._drag_offset = None
+        super().mouseReleaseEvent(event)
+
+
+class DialogCardStyleFilter(QObject):
+    """Gives application dialogs a frameless, rounded Edura card surface."""
+
+    def eventFilter(self, watched, event):
+        if not isinstance(watched, QDialog) or isinstance(watched, QFileDialog):
+            return False
+
+        if event.type() == QEvent.Type.Polish and not watched.property("eduraCardDialog"):
+            watched.setProperty("eduraCardDialog", True)
+            watched.setWindowFlags(watched.windowFlags() | Qt.FramelessWindowHint)
+            watched.setAttribute(Qt.WA_TranslucentBackground, False)
+            watched.setAttribute(Qt.WA_StyledBackground, True)
+            watched.setAutoFillBackground(True)
+            palette = watched.palette()
+            palette.setColor(QPalette.ColorRole.Window, QColor(theme.SURFACE))
+            watched.setPalette(palette)
+            watched.setStyleSheet(f"""
+                QDialog {{
+                    background-color: {theme.SURFACE}; color: {theme.TEXT_PRIMARY};
+                    border: 1px solid {theme.BORDER_COLOR}; border-radius: 18px;
+                }}
+            """)
+            layout = watched.layout()
+            if layout:
+                layout.setContentsMargins(24, 50, 24, 22)
+            first = layout.itemAt(0).widget() if layout and layout.count() else None
+            has_content_heading = isinstance(first, QLabel)
+            chrome = _DialogChrome(
+                watched,
+                show_title=isinstance(watched, QMessageBox) or not has_content_heading,
+            )
+            watched._edura_dialog_chrome = chrome
+            chrome.setGeometry(20, 12, max(80, watched.width() - 40), 28)
+            self._apply_rounded_mask(watched)
+            theme.apply_card_shadow(watched, blur_radius=24, y_offset=5, opacity=30)
+            return False
+
+        if event.type() == QEvent.Type.Show and watched.property("eduraCardDialog"):
+            screen = None
+            parent = watched.parentWidget()
+            if parent and parent.windowHandle():
+                screen = parent.windowHandle().screen()
+            screen = screen or QApplication.primaryScreen()
+            if screen:
+                if not watched.testAttribute(Qt.WA_Resized):
+                    watched.adjustSize()
+                area = screen.availableGeometry()
+                x = area.x() + (area.width() - watched.width()) // 2
+                y = area.y() + (area.height() - watched.height()) // 2
+                watched.move(x, y)
+            return False
+
+        if event.type() == QEvent.Type.Resize and watched.property("eduraCardDialog"):
+            self._apply_rounded_mask(watched)
+            chrome = getattr(watched, "_edura_dialog_chrome", None)
+            if chrome:
+                chrome.setGeometry(20, 12, max(80, watched.width() - 40), 28)
+        return False
+
+    @staticmethod
+    def _apply_rounded_mask(dialog):
+        path = QPainterPath()
+        path.addRoundedRect(dialog.rect().adjusted(0, 0, -1, -1), 18, 18)
+        dialog.setMask(QRegion(path.toFillPolygon().toPolygon()))
+
+
+class NonFocusedControlWheelGuard(QObject):
+    """Keep wheel gestures from changing values and forward them to page scroll areas."""
+
+    def eventFilter(self, watched, event):
+        if event.type() != QEvent.Type.Wheel:
+            return False
+
+        is_spin_box = isinstance(watched, QAbstractSpinBox)
+        is_unfocused_combo = isinstance(watched, QComboBox) and not watched.hasFocus()
+        if is_spin_box or is_unfocused_combo:
+            delta = event.pixelDelta().y()
+            if not delta:
+                delta = int(event.angleDelta().y() / 120 * 60)
+
+            parent = watched.parentWidget()
+            while parent is not None and not isinstance(parent, QAbstractScrollArea):
+                parent = parent.parentWidget()
+            if parent is not None and delta:
+                scroll_bar = parent.verticalScrollBar()
+                scroll_bar.setValue(scroll_bar.value() - delta)
+            return True
+        return False
 
 
 class ModernCard(QFrame):
@@ -29,15 +172,6 @@ class ModernCard(QFrame):
 
 class StatusBadge(QLabel):
     """Modern pill badge with pastel background and bold text."""
-    VARIANT_STYLES = {
-        "success": (theme.SECONDARY, theme.SECONDARY_LIGHT, "#A7F3D0"),
-        "danger": (theme.DANGER, theme.DANGER_LIGHT, "#FECACA"),
-        "warning": (theme.WARNING, theme.WARNING_LIGHT, "#FDE68A"),
-        "info": (theme.INFO, theme.INFO_LIGHT, "#BFDBFE"),
-        "neutral": (theme.TEXT_SECONDARY, "#F1F5F9", "#E2E8F0"),
-        "primary": (theme.PRIMARY, theme.PRIMARY_LIGHT, "#C7D2FE"),
-    }
-
     def __init__(self, text: str, variant: str = "neutral", parent=None, compact: bool = False):
         super().__init__(text, parent)
         self.compact = compact
@@ -47,7 +181,15 @@ class StatusBadge(QLabel):
         self.set_variant(variant)
 
     def set_variant(self, variant: str):
-        color, bg, border = self.VARIANT_STYLES.get(variant, self.VARIANT_STYLES["neutral"])
+        styles = {
+            "success": (theme.SECONDARY, theme.SECONDARY_LIGHT, theme.BORDER_COLOR),
+            "danger": (theme.DANGER, theme.DANGER_LIGHT, theme.BORDER_COLOR),
+            "warning": (theme.WARNING, theme.WARNING_LIGHT, theme.BORDER_COLOR),
+            "info": (theme.INFO, theme.INFO_LIGHT, theme.BORDER_COLOR),
+            "neutral": (theme.TEXT_SECONDARY, theme.SURFACE_MUTED, theme.BORDER_COLOR),
+            "primary": (theme.PRIMARY, theme.PRIMARY_LIGHT, theme.BORDER_COLOR),
+        }
+        color, bg, border = styles.get(variant, styles["neutral"])
         padding = "1px 4px" if self.compact else "2px 10px"
         font_size = "10px" if self.compact else "11px"
         self.setStyleSheet(f"""
@@ -118,17 +260,21 @@ class MetricCard(ModernCard):
         self.lbl_value.setStyleSheet(f"color: {theme.TEXT_PRIMARY}; font-weight: 800; background: transparent;")
         text_lay.addWidget(self.lbl_value)
 
-        if trend_str:
-            lbl_trend = QLabel(trend_str)
-            lbl_trend.setFont(theme.font_small())
-            lbl_trend.setStyleSheet(f"color: {theme.SECONDARY_DARK}; font-weight: 600; background: transparent;")
-            text_lay.addWidget(lbl_trend)
+        self.lbl_trend = QLabel(trend_str)
+        self.lbl_trend.setFont(theme.font_small())
+        self.lbl_trend.setStyleSheet(f"color: {theme.SECONDARY_DARK}; font-weight: 600; background: transparent;")
+        self.lbl_trend.setVisible(bool(trend_str))
+        text_lay.addWidget(self.lbl_trend)
 
         lay.addLayout(text_lay)
         lay.addStretch()
 
     def set_value(self, val: str):
         self.lbl_value.setText(val)
+
+    def set_trend(self, text: str):
+        self.lbl_trend.setText(text)
+        self.lbl_trend.setVisible(bool(text))
 
 
 class ModernSearchBar(QLineEdit):
@@ -150,7 +296,7 @@ class ModernSearchBar(QLineEdit):
             }}
             QLineEdit:focus {{
                 border-color: {theme.PRIMARY};
-                background-color: #FFFFFF;
+                background-color: {theme.SURFACE};
             }}
         """)
 
@@ -298,138 +444,8 @@ class PaginationBar(QWidget):
         self.btn_next.setEnabled(self._page + 1 < self.page_count)
 
 
-class SubNavButton(QPushButton):
-    """Indented sub-module button with active indicator border."""
-    def __init__(self, text: str, target_route: str, callback=None, parent=None):
-        super().__init__(theme.escape_mnemonics(text), parent)
-        self.target_route = target_route
-        self.setFont(theme.font_small())
-        self.setCursor(QCursor(Qt.PointingHandCursor))
-        self.setFixedHeight(30)
-        self.set_active(False)
-        if callback:
-            self.clicked.connect(lambda: callback(self.target_route))
-
-    def set_active(self, is_active: bool):
-        if is_active:
-            self.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: #312E81;
-                    color: #FFFFFF;
-                    border-radius: 6px;
-                    text-align: left;
-                    padding-left: 20px;
-                    font-weight: 700;
-                    font-size: 11.5px;
-                    border: none;
-                    border-left: 3px solid {theme.PRIMARY};
-                }}
-            """)
-        else:
-            self.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: transparent;
-                    color: {theme.SIDEBAR_TEXT};
-                    border-radius: 6px;
-                    text-align: left;
-                    padding-left: 20px;
-                    font-size: 11.5px;
-                    font-weight: 500;
-                    border: none;
-                    border-left: 3px solid transparent;
-                }}
-                QPushButton:hover {{
-                    background-color: {theme.SIDEBAR_HOVER};
-                    color: #FFFFFF;
-                }}
-            """)
 
 
-class CollapsibleNavGroup(QWidget):
-    """Collapsible sidebar category containing expandable sub-module links with chevron."""
-    def __init__(self, title: str, icon: str, parent_route: str, on_navigate, parent=None):
-        super().__init__(parent)
-        self.title = title
-        self.icon = icon
-        self.parent_route = parent_route
-        self.on_navigate = on_navigate
-        self.is_expanded = False
-        self.sub_buttons: Dict[str, SubNavButton] = {}
-
-        self.layout = QVBoxLayout(self)
-        self.layout.setContentsMargins(0, 0, 0, 0)
-        self.layout.setSpacing(2)
-
-        # Header Toggle Button
-        self.header_btn = QPushButton()
-        self.header_btn.setCursor(QCursor(Qt.PointingHandCursor))
-        self.header_btn.setFixedHeight(36)
-        self.header_btn.clicked.connect(self.handle_header_click)
-        self.update_header_text()
-        self.set_header_active(False)
-        self.layout.addWidget(self.header_btn)
-
-        # Collapsible Sub-Items Container
-        self.sub_container = QWidget()
-        self.sub_layout = QVBoxLayout(self.sub_container)
-        self.sub_layout.setContentsMargins(10, 2, 0, 4)
-        self.sub_layout.setSpacing(2)
-        self.sub_container.setVisible(False)
-        self.layout.addWidget(self.sub_container)
-
-    def handle_header_click(self):
-        # Toggle expand/collapse
-        self.set_expanded(not self.is_expanded)
-        # Navigate to the default parent view
-        if self.on_navigate:
-            self.on_navigate(self.parent_route)
-
-    def update_header_text(self):
-        arrow = "▾" if self.is_expanded else "▸"
-        self.header_btn.setText(f"  {self.icon}   {theme.escape_mnemonics(self.title)}   {arrow}")
-
-    def set_header_active(self, is_active: bool):
-        if is_active:
-            self.header_btn.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: {theme.PRIMARY};
-                    color: #FFFFFF;
-                    border-radius: 8px;
-                    text-align: left;
-                    padding-left: 12px;
-                    font-weight: 700;
-                    font-size: 12.5px;
-                    border: none;
-                }}
-            """)
-        else:
-            self.header_btn.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: transparent;
-                    color: {theme.SIDEBAR_TEXT};
-                    border-radius: 8px;
-                    text-align: left;
-                    padding-left: 12px;
-                    font-size: 12.5px;
-                    font-weight: 500;
-                    border: none;
-                }}
-                QPushButton:hover {{
-                    background-color: {theme.SIDEBAR_HOVER};
-                    color: {theme.SIDEBAR_TEXT_ACTIVE};
-                }}
-            """)
-
-    def set_expanded(self, expanded: bool):
-        self.is_expanded = expanded
-        self.update_header_text()
-        self.sub_container.setVisible(expanded)
-
-    def add_sub_item(self, label: str, target_route: str):
-        btn = SubNavButton(label, target_route, self.on_navigate, self)
-        self.sub_layout.addWidget(btn)
-        self.sub_buttons[target_route] = btn
-        return btn
 
 
 class CollapsibleNavSection(QWidget):
@@ -451,11 +467,11 @@ class CollapsibleNavSection(QWidget):
         self.header_btn.setCursor(QCursor(Qt.PointingHandCursor) if collapsible else QCursor(Qt.ArrowCursor))
         self.header_btn.setFont(theme.font_small())
         self.header_btn.setFixedHeight(26)
-        self.header_btn.setStyleSheet("""
-            QPushButton {
+        self.header_btn.setStyleSheet(f"""
+            QPushButton {{
                 background: transparent;
                 border: none;
-                color: #64748B;
+                color: {theme.SIDEBAR_TEXT};
                 font-weight: 700;
                 font-size: 10px;
                 letter-spacing: 0.8px;
@@ -463,10 +479,10 @@ class CollapsibleNavSection(QWidget):
                 padding-left: 10px;
                 padding-top: 6px;
                 padding-bottom: 2px;
-            }
-            QPushButton:hover {
-                color: #CBD5E1;
-            }
+            }}
+            QPushButton:hover {{
+                color: {theme.SIDEBAR_TEXT_ACTIVE};
+            }}
         """)
         self.update_header_text()
         if collapsible:
@@ -677,12 +693,12 @@ class LogoutModalOverlay(QWidget):
 
         card = QFrame()
         card.setFixedSize(430, 260)
-        card.setStyleSheet("""
-            QFrame {
-                background-color: #FFFFFF;
-                border: 1px solid #E2E8F0;
+        card.setStyleSheet(f"""
+            QFrame {{
+                background-color: {theme.SURFACE};
+                border: 1px solid {theme.BORDER_COLOR};
                 border-radius: 16px;
-            }
+            }}
         """)
         theme.apply_card_shadow(card)
         card_lay = QVBoxLayout(card)
@@ -694,9 +710,9 @@ class LogoutModalOverlay(QWidget):
         icon_lbl.setFixedSize(54, 54)
         icon_lbl.setAlignment(Qt.AlignCenter)
         icon_lbl.setFont(QFont("Segoe UI Emoji", 24))
-        icon_lbl.setStyleSheet("""
-            background-color: #FEF2F2;
-            border: 1px solid #FECACA;
+        icon_lbl.setStyleSheet(f"""
+            background-color: {theme.DANGER_LIGHT};
+            border: 1px solid {theme.BORDER_COLOR};
             border-radius: 27px;
         """)
         icon_box.addStretch()
@@ -707,14 +723,14 @@ class LogoutModalOverlay(QWidget):
         title_lbl = QLabel("Sign Out of Console?")
         title_lbl.setAlignment(Qt.AlignCenter)
         title_lbl.setFont(theme.font_title())
-        title_lbl.setStyleSheet("color: #0F172A; font-weight: 800; font-size: 17px; background: transparent; border: none;")
+        title_lbl.setStyleSheet(f"color: {theme.TEXT_PRIMARY}; font-weight: 800; font-size: 17px; background: transparent; border: none;")
         card_lay.addWidget(title_lbl)
 
         desc_lbl = QLabel("Are you sure you want to end your administrative session? You will need to sign in again to access school records.")
         desc_lbl.setAlignment(Qt.AlignCenter)
         desc_lbl.setWordWrap(True)
         desc_lbl.setFont(theme.font_regular())
-        desc_lbl.setStyleSheet("color: #64748B; font-size: 12.5px; background: transparent; border: none; line-height: 1.4;")
+        desc_lbl.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; font-size: 12.5px; background: transparent; border: none; line-height: 1.4;")
         card_lay.addWidget(desc_lbl)
 
         card_lay.addSpacing(6)
@@ -726,19 +742,19 @@ class LogoutModalOverlay(QWidget):
         btn_cancel.setCursor(Qt.PointingHandCursor)
         btn_cancel.setFixedHeight(38)
         btn_cancel.setFont(theme.font_bold())
-        btn_cancel.setStyleSheet("""
-            QPushButton {
-                background-color: #F8FAFC;
-                color: #475569;
-                border: 1px solid #CBD5E1;
+        btn_cancel.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {theme.SURFACE_MUTED};
+                color: {theme.TEXT_PRIMARY};
+                border: 1px solid {theme.BORDER_COLOR};
                 border-radius: 8px;
                 padding: 0 16px;
                 font-size: 12.5px;
-            }
-            QPushButton:hover {
-                background-color: #F1F5F9;
-                color: #0F172A;
-            }
+            }}
+            QPushButton:hover {{
+                background-color: {theme.BORDER_COLOR};
+                color: {theme.TEXT_PRIMARY};
+            }}
         """)
         btn_cancel.clicked.connect(self.hide)
         btn_box.addWidget(btn_cancel, 1)

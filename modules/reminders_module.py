@@ -2,18 +2,12 @@
 Reminders Module for School Management System.
 Redesigned with ModernCard containers, StatusBadge chips, and priority badges.
 """
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QFrame, QComboBox, QDialog, QFormLayout, QLineEdit, QTextEdit,
-    QMessageBox, QDateEdit, QScrollArea, QStackedWidget
-)
-from PySide6.QtGui import QFont, QColor
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QComboBox, QFormLayout, QLineEdit, QTextEdit, QMessageBox, QDateEdit, QScrollArea, QStackedWidget
 from PySide6.QtCore import Qt, Signal, QDate
 import core.theme as theme
 import core.database as db
 from core.models import TeacherReminder
 from core.widgets import ModernCard, StatusBadge, PageHeader
-from datetime import date
 import re
 
 # Very long unbroken strings (e.g. test data like "qqqqqq...") cannot wrap at
@@ -115,6 +109,11 @@ class RemindersView(QWidget):
         layout.addWidget(scroll)
 
         return widget
+
+    def set_sub_view(self, sub_route: str = ""):
+        # Sidebar navigation always lands on the reminders list, never the add form.
+        self.stack.setCurrentIndex(0)
+        self.reload_reminders()
 
     def reload_reminders(self):
         while self.cards_layout.count():

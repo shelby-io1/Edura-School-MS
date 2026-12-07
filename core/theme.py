@@ -4,13 +4,9 @@ Modern Slate & Indigo Enterprise Design System.
 """
 import os
 import re
-from PySide6.QtWidgets import (
-    QPushButton, QLineEdit, QComboBox, QTextEdit, QFrame,
-    QLabel, QTableWidget, QHeaderView, QWidget, QVBoxLayout, QHBoxLayout,
-    QGraphicsDropShadowEffect
-)
-from PySide6.QtGui import QFont, QColor, QCursor, QIcon, QPalette
-from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QPushButton, QComboBox, QTableWidget, QWidget, QHBoxLayout, QGraphicsDropShadowEffect
+from PySide6.QtGui import QFont, QColor, QCursor, QPalette, QPixmap, QPainter, QPainterPath
+from PySide6.QtCore import Qt, QPoint, QRectF
 
 # Icon Assets
 CHEVRON_DOWN_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "assets", "chevron_down.svg")).replace("\\", "/")
@@ -56,6 +52,7 @@ SIDEBAR_TEXT = "#94A3B8"     # Slate 400
 SIDEBAR_TEXT_ACTIVE = "#FFFFFF"
 SIDEBAR_ACTIVE = "#4F46E5"   # Active Nav Pill
 
+
 # Global QSS Stylesheet
 GLOBAL_QSS = f"""
 QMainWindow {{
@@ -79,12 +76,12 @@ QScrollBar:vertical {{
     margin: 0px;
 }}
 QScrollBar::handle:vertical {{
-    background: #CBD5E1;
+    background: {BORDER_COLOR};
     min-height: 28px;
     border-radius: 3px;
 }}
 QScrollBar::handle:vertical:hover {{
-    background: #94A3B8;
+    background: {TEXT_TERTIARY};
 }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
     height: 0px;
@@ -109,8 +106,8 @@ QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
 /* Modern Borderless Striped Tables */
 QTableWidget {{
     background-color: {SURFACE};
-    alternate-background-color: #FAFAFA;
-    gridline-color: #F1F5F9;
+    alternate-background-color: {SURFACE_MUTED};
+    gridline-color: {BORDER_COLOR};
     border: 1px solid {BORDER_COLOR};
     border-radius: 10px;
     selection-background-color: {PRIMARY_LIGHT};
@@ -120,7 +117,7 @@ QTableWidget {{
 }}
 QTableWidget::item {{
     padding: 4px 12px;
-    border-bottom: 1px solid #F1F5F9;
+    border-bottom: 1px solid {BORDER_COLOR};
 }}
 QTableWidget::item:selected {{
     background-color: {PRIMARY_LIGHT};
@@ -128,7 +125,7 @@ QTableWidget::item:selected {{
     font-weight: 600;
 }}
 QHeaderView::section {{
-    background-color: #F8FAFC;
+    background-color: {BACKGROUND};
     color: {TEXT_SECONDARY};
     font-weight: 700;
     font-size: 11.5px;
@@ -150,11 +147,11 @@ QLineEdit {{
     color: {TEXT_PRIMARY};
 }}
 QLineEdit:hover {{
-    border-color: #94A3B8;
+    border-color: {TEXT_TERTIARY};
 }}
 QLineEdit:focus {{
     border: 1.5px solid {PRIMARY};
-    background-color: #FFFFFF;
+    background-color: {SURFACE};
 }}
 
 /* Text Areas */
@@ -167,7 +164,7 @@ QTextEdit {{
     color: {TEXT_PRIMARY};
 }}
 QTextEdit:hover {{
-    border-color: #94A3B8;
+    border-color: {TEXT_TERTIARY};
 }}
 QTextEdit:focus {{
     border: 1.5px solid {PRIMARY};
@@ -183,7 +180,7 @@ QComboBox {{
     color: {TEXT_PRIMARY};
 }}
 QComboBox:hover {{
-    border-color: #94A3B8;
+    border-color: {TEXT_TERTIARY};
 }}
 QComboBox:focus {{
     border: 1.5px solid {PRIMARY};
@@ -235,7 +232,7 @@ QTabBar::tab:selected {{
 
 /* Progress Bar */
 QProgressBar {{
-    background-color: #E2E8F0;
+    background-color: {BORDER_COLOR};
     border: none;
     border-radius: 5px;
     height: 10px;
@@ -279,13 +276,12 @@ def apply_page_background(widget: QWidget, color: str = BACKGROUND) -> None:
 
 
 def create_light_palette() -> QPalette:
-    """Return a fixed light palette so Windows dark mode cannot leak into scroll
-    areas, viewports and other widgets that bypass the QSS theme."""
+    """Return a fixed light palette independent of the operating system theme."""
     palette = QPalette()
     palette.setColor(QPalette.Window, QColor(BACKGROUND))
     palette.setColor(QPalette.WindowText, QColor(TEXT_PRIMARY))
     palette.setColor(QPalette.Base, QColor(SURFACE))
-    palette.setColor(QPalette.AlternateBase, QColor("#FAFAFA"))
+    palette.setColor(QPalette.AlternateBase, QColor(SURFACE_MUTED))
     palette.setColor(QPalette.Text, QColor(TEXT_PRIMARY))
     palette.setColor(QPalette.Button, QColor(SURFACE))
     palette.setColor(QPalette.ButtonText, QColor(TEXT_PRIMARY))
@@ -298,6 +294,23 @@ def create_light_palette() -> QPalette:
     palette.setColor(QPalette.Disabled, QPalette.Text, QColor(TEXT_TERTIARY))
     palette.setColor(QPalette.Disabled, QPalette.ButtonText, QColor(TEXT_TERTIARY))
     return palette
+
+
+def circular_pixmap(source: QPixmap, size: int) -> QPixmap:
+    """Scale a logo into a transparent circular pixmap."""
+    if source.isNull() or size <= 0:
+        return QPixmap()
+    scaled = source.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    result = QPixmap(size, size)
+    result.fill(Qt.transparent)
+    painter = QPainter(result)
+    painter.setRenderHint(QPainter.Antialiasing)
+    clip = QPainterPath()
+    clip.addEllipse(QRectF(0, 0, size, size))
+    painter.setClipPath(clip)
+    painter.drawPixmap(QPoint((size - scaled.width()) // 2, (size - scaled.height()) // 2), scaled)
+    painter.end()
+    return result
 
 def font_title():
     f = QFont(FONT_FAMILY, 20)
@@ -338,18 +351,6 @@ def apply_card_shadow(widget: QWidget, blur_radius: int = 14, y_offset: int = 3,
 
 
 # Reusable Card Frame
-def create_card_frame(shadow: bool = True) -> QFrame:
-    card = QFrame()
-    card.setStyleSheet(f"""
-        QFrame {{
-            background-color: {SURFACE};
-            border: 1px solid {BORDER_COLOR};
-            border-radius: 12px;
-        }}
-    """)
-    if shadow:
-        apply_card_shadow(card)
-    return card
 
 
 # Modern Button Helpers
@@ -371,7 +372,7 @@ def create_primary_button(text: str) -> QPushButton:
             background-color: {PRIMARY_DARK};
         }}
         QPushButton:pressed {{
-            background-color: #3730A3;
+            background-color: {PRIMARY_DARK};
         }}
     """)
     return btn
@@ -398,25 +399,6 @@ def create_secondary_button(text: str) -> QPushButton:
     return btn
 
 
-def create_danger_button(text: str) -> QPushButton:
-    btn = QPushButton(escape_mnemonics(text))
-    btn.setCursor(QCursor(Qt.PointingHandCursor))
-    btn.setFont(font_bold())
-    btn.setStyleSheet(f"""
-        QPushButton {{
-            background-color: {DANGER};
-            color: #FFFFFF;
-            border-radius: 8px;
-            padding: 8px 18px;
-            font-weight: 600;
-            border: none;
-            min-height: 22px;
-        }}
-        QPushButton:hover {{
-            background-color: {DANGER_DARK};
-        }}
-    """)
-    return btn
 
 
 def create_outline_button(text: str) -> QPushButton:
@@ -434,17 +416,17 @@ def create_outline_button(text: str) -> QPushButton:
             min-height: 22px;
         }}
         QPushButton:hover {{
-            background-color: #F8FAFC;
-            border-color: #CBD5E1;
+            background-color: {SURFACE_MUTED};
+            border-color: {TEXT_TERTIARY};
             color: {PRIMARY};
         }}
         QPushButton:pressed {{
-            background-color: #F1F5F9;
+            background-color: {SURFACE_MUTED};
         }}
         QPushButton:disabled {{
-            background-color: #F8FAFC;
-            border-color: #E2E8F0;
-            color: #94A3B8;
+            background-color: {SURFACE_MUTED};
+            border-color: {BORDER_COLOR};
+            color: {TEXT_TERTIARY};
         }}
     """)
     return btn
@@ -458,7 +440,7 @@ def create_danger_outline_button(text: str) -> QPushButton:
         QPushButton {{
             background-color: {SURFACE};
             color: {DANGER};
-            border: 1px solid #FECACA;
+            border: 1px solid {DANGER_LIGHT};
             border-radius: 8px;
             padding: 8px 16px;
             font-weight: 600;
@@ -494,14 +476,6 @@ def create_ghost_button(text: str) -> QPushButton:
     return btn
 
 
-def create_back_button(callback) -> QWidget:
-    w = QWidget()
-    lay = QHBoxLayout(w)
-    lay.setContentsMargins(0, 10, 0, 10)
-    btn = create_outline_button("← Back to Dashboard")
-    btn.clicked.connect(callback)
-    lay.addWidget(btn)
-    return w
 
 
 def create_table_button(text: str, variant: str = "primary") -> QPushButton:
@@ -514,13 +488,13 @@ def create_table_button(text: str, variant: str = "primary") -> QPushButton:
     elif variant == "secondary":
         bg, fg, border, hbg = SECONDARY, "#FFFFFF", "transparent", SECONDARY_DARK
     elif variant == "danger":
-        bg, fg, border, hbg = SURFACE, DANGER, "#FECACA", DANGER_LIGHT
+        bg, fg, border, hbg = SURFACE, DANGER, DANGER_LIGHT, DANGER_LIGHT
     elif variant == "outline":
-        bg, fg, border, hbg = SURFACE, TEXT_PRIMARY, BORDER_COLOR, "#F1F5F9"
+        bg, fg, border, hbg = SURFACE, TEXT_PRIMARY, BORDER_COLOR, SURFACE_MUTED
     elif variant == "success":
         bg, fg, border, hbg = SECONDARY, "#FFFFFF", "transparent", SECONDARY_DARK
     else:
-        bg, fg, border, hbg = SURFACE, TEXT_PRIMARY, BORDER_COLOR, "#F1F5F9"
+        bg, fg, border, hbg = SURFACE, TEXT_PRIMARY, BORDER_COLOR, SURFACE_MUTED
     btn.setStyleSheet(f"""
         QPushButton {{
             background-color: {bg};

@@ -3,12 +3,8 @@ Reports Center Module for School Management System.
 Features 100% Single-Window in-page audit views with zero popup windows.
 """
 from datetime import date
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QFrame, QTableWidget, QTableWidgetItem, QHeaderView,
-    QMessageBox, QStackedWidget
-)
-from PySide6.QtGui import QFont, QColor
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox, QStackedWidget
+from PySide6.QtGui import QFont
 from PySide6.QtCore import Qt, Signal
 import core.theme as theme
 import core.database as db
@@ -310,8 +306,8 @@ class ReportsView(QWidget):
         self.att_date_lbl.setStyleSheet(f"color: {theme.TEXT_PRIMARY}; font-weight: 700; margin-bottom: 8px;")
         c_lay.addWidget(self.att_date_lbl)
 
-        self.attendance_audit_table = QTableWidget(10, 4)
-        self.attendance_audit_table.setHorizontalHeaderLabels(["Class Grade", "Total Class Size", "Marked Records", "Attendance Rate"])
+        self.attendance_audit_table = QTableWidget(11, 4)
+        self.attendance_audit_table.setHorizontalHeaderLabels(["Class / Group", "Active People", "Marked Records", "Attendance Rate"])
         theme.format_table(self.attendance_audit_table, 44)
         self.attendance_audit_table.setEditTriggers(QTableWidget.NoEditTriggers)
         at_hdr = self.attendance_audit_table.horizontalHeader()
@@ -330,21 +326,42 @@ class ReportsView(QWidget):
         today_str = date.today().isoformat()
         self.att_date_lbl.setText(f"Attendance Report Date: {today_str}")
 
-        students = db.get_all_students()
+        students = [s for s in db.get_all_students() if str(s.status).upper() == "ENROLLED"]
         for i in range(1, 11):
             cls = str(i)
             st_class = [s for s in students if s.class_name == cls]
             att_map = db.get_attendance_for_class(today_str, cls)
-            presents = sum(1 for status in att_map.values() if status.upper() in ("PRESENT", "P"))
+            presents = sum(1 for status in att_map.values() if status.upper() in ("PRESENT", "P", "LATE"))
             total = len(st_class)
-            pct = (presents / total * 100) if total > 0 else 100.0
+            pct = (presents / total * 100) if total > 0 else 0.0
 
             self.attendance_audit_table.setItem(i - 1, 0, QTableWidgetItem(f"Class {cls}"))
             self.attendance_audit_table.setItem(i - 1, 1, QTableWidgetItem(str(total)))
             self.attendance_audit_table.setItem(i - 1, 2, QTableWidgetItem(str(len(att_map))))
 
-            pct_badge = StatusBadge(f"{pct:.1f}%", "success" if pct >= 90 else "warning")
+            pct_text = f"{pct:.1f}%" if att_map else "—"
+            pct_badge = StatusBadge(
+                pct_text,
+                "success" if pct >= 90 else "warning" if att_map else "neutral",
+            )
             self.attendance_audit_table.setCellWidget(i - 1, 3, theme.create_cell_widget(pct_badge))
+
+        staff = [s for s in db.get_all_staff() if str(s.status).upper() == "ACTIVE"]
+        staff_att = db.get_staff_attendance_for_date(today_str)
+        staff_present = sum(
+            1 for status in staff_att.values() if status in ("PRESENT", "P", "LATE")
+        )
+        staff_pct = staff_present / len(staff) * 100 if staff else 0.0
+        self.attendance_audit_table.setItem(10, 0, QTableWidgetItem("Staff"))
+        self.attendance_audit_table.setItem(10, 1, QTableWidgetItem(str(len(staff))))
+        self.attendance_audit_table.setItem(10, 2, QTableWidgetItem(str(len(staff_att))))
+        staff_pct_badge = StatusBadge(
+            f"{staff_pct:.1f}%" if staff_att else "—",
+            "success" if staff_pct >= 90 else "warning" if staff_att else "neutral",
+        )
+        self.attendance_audit_table.setCellWidget(
+            10, 3, theme.create_cell_widget(staff_pct_badge)
+        )
 
         self.stack.setCurrentIndex(3)
 
@@ -369,9 +386,9 @@ class ReportsView(QWidget):
         # Metrics Row
         m_row = QHBoxLayout()
         m_row.setSpacing(16)
-        self.m_revenue = MetricCard("Gross Revenue Potential", "Rs. 0", "💵", theme.PRIMARY, "+100% Billing Base")
-        self.m_payroll = MetricCard("Monthly Faculty Payroll", "Rs. 0", "👨‍🏫", theme.DANGER, "Institutional Outlay")
-        self.m_margin = MetricCard("Net Operational Margin", "Rs. 0", "📈", theme.SECONDARY_DARK, "Surplus Reserve")
+        self.m_revenue = MetricCard("Fees Collected", "Rs. 0", "Fee", theme.PRIMARY, theme.PRIMARY_LIGHT)
+        self.m_payroll = MetricCard("Payroll Disbursed", "Rs. 0", "Pay", theme.DANGER, theme.DANGER_LIGHT)
+        self.m_margin = MetricCard("Net Cashflow", "Rs. 0", "Net", theme.SECONDARY_DARK, theme.SECONDARY_LIGHT)
         m_row.addWidget(self.m_revenue)
         m_row.addWidget(self.m_payroll)
         m_row.addWidget(self.m_margin)
@@ -390,29 +407,23 @@ class ReportsView(QWidget):
         return widget
 
     def show_finance_report(self):
-        students = db.get_all_students()
-        staff_list = db.get_all_staff()
-        total_monthly_fee_per_student = float(db.get_app_data("fee_tuition", "5000")) + \
-                                        float(db.get_app_data("fee_itlab", "1000")) + \
-                                        float(db.get_app_data("fee_sports", "800")) + \
-                                        float(db.get_app_data("fee_utilities", "700"))
+        month_key = date.today().strftime("%Y_%m")
+        month_label = date.today().strftime("%B %Y")
+        summary = db.get_finance_month_summary(month_key)
 
-        gross_rev = len(students) * total_monthly_fee_per_student
-        payroll = sum(s.salary for s in staff_list)
-        margin = gross_rev - payroll
+        self.m_revenue.set_value(f"Rs. {summary['collected']:,.2f}")
 
-        self.m_revenue.set_value(f"Rs. {gross_rev:,.0f}")
-        self.m_payroll.set_value(f"Rs. {payroll:,.0f}")
-        self.m_margin.set_value(f"Rs. {margin:,.0f}")
+        self.m_payroll.set_value(f"Rs. {summary['payroll_paid']:,.2f}")
+
+        self.m_margin.set_value(f"Rs. {summary['net_cashflow']:,.2f}")
 
         self.fin_detail_lbl.setText(
-            f"<b>Consolidated Ledger Statement Breakdown:</b><br><br>"
-            f"• Total Active Enrolled Students: <b>{len(students)} candidates</b><br>"
-            f"• Standard Monthly Billing per Student: <b>Rs. {total_monthly_fee_per_student:,.0f}</b><br>"
-            f"• Gross Tuition Inflow Potential: <b>Rs. {gross_rev:,.0f}</b><br>"
-            f"• Active Faculty & Administrative Staff: <b>{len(staff_list)} members</b><br>"
-            f"• Monthly Faculty Payroll Liability: <b>Rs. {payroll:,.0f}</b><br><hr style='border: 0.5px solid #E2E8F0;'>"
-            f"• Estimated Monthly Operational Surplus: <b style='color:#10B981; font-size:14px;'>Rs. {margin:,.0f}</b>"
+            f"<b>Recorded transaction summary for {month_label}:</b><br><br>"
+            f"- Issued fee vouchers: <b>Rs. {summary['billed']:,.2f}</b><br>"
+            f"- Fee payments received: <b>Rs. {summary['collected']:,.2f}</b><br>"
+            f"- Outstanding voucher balance: <b>Rs. {summary['outstanding']:,.2f}</b><br>"
+            f"- Payroll disbursements: <b>Rs. {summary['payroll_paid']:,.2f}</b><br><hr style='border: 0.5px solid #E2E8F0;'>"
+            f"- Net recorded cashflow: <b style='color:#10B981; font-size:14px;'>Rs. {summary['net_cashflow']:,.2f}</b>"
         )
 
         self.stack.setCurrentIndex(4)

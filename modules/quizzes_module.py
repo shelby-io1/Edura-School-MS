@@ -2,13 +2,7 @@
 Quizzes Module for School Management System.
 Redesigned with ModernCard containers, StatusBadge chips, and grading tables.
 """
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QFrame, QTableWidget, QTableWidgetItem, QHeaderView, QComboBox,
-    QDialog, QFormLayout, QLineEdit, QDoubleSpinBox, QMessageBox,
-    QStackedWidget
-)
-from PySide6.QtGui import QFont, QColor
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QTableWidget, QTableWidgetItem, QHeaderView, QComboBox, QFormLayout, QLineEdit, QDoubleSpinBox, QMessageBox, QStackedWidget
 from PySide6.QtCore import Qt, Signal
 import core.theme as theme
 import core.database as db
@@ -121,6 +115,11 @@ class QuizzesView(QWidget):
 
         self.load_quizzes()
         return widget
+
+    def set_sub_view(self, sub_route: str = ""):
+        # Sidebar navigation always lands on the quiz list, never a stale sub-page.
+        self.stack.setCurrentIndex(0)
+        self.load_quizzes()
 
     def load_quizzes(self, *_args, reset_page=True):
         cls = self.class_combo.currentText().replace("Class ", "")

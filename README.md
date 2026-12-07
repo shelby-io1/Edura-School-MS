@@ -230,6 +230,18 @@ School MS/
 
 ---
 
+## Routine Verification
+
+Run the database-backed finance checks from the project root before relying on finance records:
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+The suite uses a temporary SQLite database and covers voucher generation, partial and full fee payments, overpayment rejection, payroll idempotency, and actual transaction summaries. It does not modify `school.db`.
+
+---
+
 ## Database Persistence & Backups
 
 All school data (students, faculty, academic marks, fee ledgers, and institutional configurations) is stored locally in the single embedded database file:

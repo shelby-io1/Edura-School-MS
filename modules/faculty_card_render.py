@@ -77,8 +77,6 @@ def staff_palette(staff_type: str = "", designation: str = "") -> StaffCardPalet
     return _PALETTES["general"]
 
 
-def staff_department_short(staff_type: str = "", designation: str = "") -> str:
-    return staff_palette(staff_type, designation).label
 
 
 def _status_colors(status: str):
@@ -94,23 +92,30 @@ def _status_colors(status: str):
 
 def _draw_staff_photo(painter, rect: QRectF, staff: Staff,
                       palette: StaffCardPalette):
+    diameter = min(rect.width(), rect.height())
+    photo_rect = QRectF(
+        rect.center().x() - diameter / 2,
+        rect.center().y() - diameter / 2,
+        diameter,
+        diameter,
+    )
     path = QPainterPath()
-    path.addRoundedRect(rect, 12, 12)
+    path.addEllipse(photo_rect)
     _reset_image_state(painter)
     painter.save()
     painter.setClipPath(path)
-    painter.fillRect(rect, QColor(palette.soft))
+    painter.fillRect(photo_rect, QColor(palette.soft))
     image = _cached_image(staff.photo_path, _PHOTO_CACHE) if staff else None
     if image is not None and not image.isNull():
         painter.drawImage(
-            rect, image, _cover_source(image, rect.width() / rect.height())
+            photo_rect, image, _cover_source(image, 1.0)
         )
     else:
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor("#CBD5E1"))
-        head_r = rect.width() * 0.155
-        head_y = rect.top() + rect.height() * 0.34
-        cx = rect.center().x()
+        head_r = diameter * 0.155
+        head_y = photo_rect.top() + diameter * 0.34
+        cx = photo_rect.center().x()
         painter.drawEllipse(QPointF(cx, head_y), head_r, head_r)
         painter.drawRoundedRect(
             QRectF(cx - head_r * 1.9, head_y + head_r * 1.25,
@@ -120,7 +125,7 @@ def _draw_staff_photo(painter, rect: QRectF, staff: Staff,
     painter.restore()
     painter.setBrush(Qt.NoBrush)
     painter.setPen(QPen(QColor(palette.border), 3))
-    painter.drawRoundedRect(rect, 12, 12)
+    painter.drawEllipse(photo_rect)
 
 
 def clear_staff_photo_cache():
@@ -208,9 +213,6 @@ def _paint_staff_front(painter, staff: Staff, branding: CardBranding,
     status_fg, status_bg = _status_colors(status)
     _pill(painter, QRectF(380, 156, 112, 30), status, status_bg, status_fg, 11.5)
 
-    painter.setBrush(QColor("#FFFFFF"))
-    painter.setPen(Qt.NoPen)
-    painter.drawRoundedRect(QRectF(172, 146, 196, 238), 18, 18)
     _draw_staff_photo(painter, QRectF(180, 154, 180, 222), staff, palette)
 
     _draw_fitted(painter, QRectF(38, 396, 464, 48), staff.get_full_name(),

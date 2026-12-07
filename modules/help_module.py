@@ -2,12 +2,8 @@
 Help & Documentation Module for School Management System.
 Redesigned with ModernCard containers, StatusBadge chips, and documentation layout.
 """
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QFrame, QScrollArea
-)
-from PySide6.QtGui import QFont, QColor
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QScrollArea
+from PySide6.QtCore import Signal
 import core.theme as theme
 import core.database as db
 from core.widgets import ModernCard, StatusBadge, PageHeader

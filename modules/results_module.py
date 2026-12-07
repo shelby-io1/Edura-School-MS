@@ -9,12 +9,8 @@ Features:
 """
 import json
 from datetime import datetime
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QFrame, QTableWidget, QTableWidgetItem, QHeaderView, QComboBox,
-    QLineEdit, QStackedWidget, QScrollArea
-)
-from PySide6.QtGui import QFont, QColor, QDoubleValidator
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QTableWidget, QTableWidgetItem, QHeaderView, QComboBox, QLineEdit, QStackedWidget, QScrollArea
+from PySide6.QtGui import QDoubleValidator
 from PySide6.QtCore import Qt, Signal
 import core.theme as theme
 import core.database as db
@@ -195,6 +191,11 @@ class ResultsView(QWidget):
         layout.addWidget(table_card)
 
         return widget
+
+    def set_sub_view(self, sub_route: str = ""):
+        # Sidebar navigation always lands on the results overview, never a report card.
+        self.stack.setCurrentIndex(0)
+        self.load_results()
 
     def load_results(self, *_args):
         cls = self.class_combo.currentText().replace("Class ", "")

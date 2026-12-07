@@ -2,18 +2,11 @@
 Assignments Module for School Management System.
 Redesigned with ModernCard containers, StatusBadge chips, and grading views.
 """
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QFrame, QTableWidget, QTableWidgetItem, QHeaderView, QComboBox,
-    QDialog, QFormLayout, QLineEdit, QDoubleSpinBox, QMessageBox,
-    QStackedWidget, QDateEdit
-)
-from PySide6.QtGui import QFont, QColor
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QTableWidget, QTableWidgetItem, QHeaderView, QComboBox, QFormLayout, QLineEdit, QDoubleSpinBox, QMessageBox, QStackedWidget, QDateEdit
 from PySide6.QtCore import Qt, Signal, QDate
 import core.theme as theme
 import core.database as db
 from core.widgets import ModernCard, StatusBadge, PageHeader, PaginationBar
-from datetime import date
 
 
 class AssignmentsView(QWidget):
@@ -121,6 +114,11 @@ class AssignmentsView(QWidget):
 
         self.load_assignments()
         return widget
+
+    def set_sub_view(self, sub_route: str = ""):
+        # Sidebar navigation always lands on the assignment list, never a stale sub-page.
+        self.stack.setCurrentIndex(0)
+        self.load_assignments()
 
     def load_assignments(self, *_args, reset_page=True):
         cls = self.class_combo.currentText().replace("Class ", "")

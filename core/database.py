@@ -6,17 +6,25 @@ import os
 import sqlite3
 import random
 import json
-from datetime import datetime
+import re
+from contextlib import contextmanager
+from datetime import datetime, date, timedelta
 from typing import List, Optional, Tuple, Dict
 from core.models import Student, Staff, TeacherReminder
 
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "school.db")
 
 
-def get_connection() -> sqlite3.Connection:
+@contextmanager
+def get_connection():
+    """Yield a SQLite connection and always close it after commit/rollback."""
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def initialize_database() -> None:
@@ -62,6 +70,48 @@ def initialize_database() -> None:
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS student_attendance (
                 date TEXT, admissionNo TEXT, status TEXT, PRIMARY KEY(date, admissionNo)
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS staff_attendance (
+                date TEXT, staffId TEXT, status TEXT, PRIMARY KEY(date, staffId)
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS fee_vouchers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                admissionNo TEXT NOT NULL,
+                monthKey TEXT NOT NULL,
+                tuition REAL NOT NULL DEFAULT 0,
+                itLab REAL NOT NULL DEFAULT 0,
+                sports REAL NOT NULL DEFAULT 0,
+                utilities REAL NOT NULL DEFAULT 0,
+                amount REAL NOT NULL,
+                dueDate TEXT NOT NULL,
+                createdAt TEXT NOT NULL,
+                UNIQUE(admissionNo, monthKey)
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS fee_payments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                voucherId INTEGER NOT NULL,
+                amount REAL NOT NULL,
+                paidAt TEXT NOT NULL,
+                method TEXT NOT NULL,
+                reference TEXT NOT NULL DEFAULT ''
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS payroll_disbursements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                staffId TEXT NOT NULL,
+                payMonth TEXT NOT NULL,
+                amount REAL NOT NULL,
+                disbursedAt TEXT NOT NULL,
+                method TEXT NOT NULL,
+                reference TEXT NOT NULL DEFAULT '',
+                UNIQUE(staffId, payMonth)
             )
         """)
 
@@ -126,12 +176,50 @@ def initialize_database() -> None:
             )
         """)
 
+        # 13. Weekly Timetable Tables
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS timetable_weeks (
+                week_start TEXT PRIMARY KEY,
+                week_type TEXT NOT NULL DEFAULT 'normal',
+                label TEXT NOT NULL DEFAULT '',
+                note TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL DEFAULT ''
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS timetable_periods (
+                week_start TEXT NOT NULL,
+                class_name TEXT NOT NULL,
+                period_id TEXT NOT NULL,
+                label TEXT NOT NULL,
+                start_time TEXT NOT NULL,
+                end_time TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'lesson',
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (week_start, class_name, period_id)
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS timetable_slots (
+                week_start TEXT NOT NULL,
+                class_name TEXT NOT NULL,
+                day_index INTEGER NOT NULL,
+                period_id TEXT NOT NULL,
+                subject TEXT NOT NULL DEFAULT '',
+                staff_id TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (week_start, class_name, day_index, period_id)
+            )
+        """)
+
         # Ensure Master Admin account exists
         cursor.execute("SELECT count(*) FROM users WHERE staff_id = 'MASTER'")
         if cursor.fetchone()[0] == 0:
             cursor.execute("INSERT INTO users VALUES('shahikhanio1', 'shahidzahoorkhan', 'ADMIN', 'MASTER')")
 
         conn.commit()
+
+    _seed_timetable_if_needed()
+    reconcile_academic_session_terms()
 
 
 # --- AUTHENTICATION & CREDENTIALS ---
@@ -423,6 +511,7 @@ def get_attendance_for_class(date_str: str, class_name: str) -> Dict[str, str]:
             FROM student_attendance sa
             JOIN students s ON sa.admissionNo = s.admissionNo
             WHERE sa.date = ? AND s.className = ?
+              AND UPPER(COALESCE(s.status, '')) = 'ENROLLED'
         """
         cursor.execute(sql, (date_str, class_name))
         for row in cursor.fetchall():
@@ -430,14 +519,84 @@ def get_attendance_for_class(date_str: str, class_name: str) -> Dict[str, str]:
     return attendance
 
 
-def save_student_attendance(date_str: str, admission_no: str, status: str) -> None:
+
+
+
+
+def get_staff_attendance_for_date(date_str: str) -> Dict[str, str]:
+    """Returns attendance statuses for active staff on a date."""
     with get_connection() as conn:
-        cursor = conn.cursor()
-        cursor.execute(
-            "INSERT OR REPLACE INTO student_attendance (date, admissionNo, status) VALUES (?, ?, ?)",
-            (date_str, admission_no, status)
-        )
-        conn.commit()
+        rows = conn.execute(
+            "SELECT sa.staffId, sa.status FROM staff_attendance sa "
+            "JOIN staff s ON s.staffId = sa.staffId "
+            "WHERE sa.date = ? AND UPPER(COALESCE(s.status, '')) = 'ACTIVE'",
+            (date_str,),
+        ).fetchall()
+    return {str(row["staffId"]): str(row["status"] or "").upper() for row in rows}
+
+
+
+
+
+
+def save_attendance_register(date_str: str, register_type: str,
+                             statuses: Dict[str, str]) -> None:
+    """Atomically saves or clears one day's student or staff attendance register."""
+    if register_type == "staff":
+        table, id_column = "staff_attendance", "staffId"
+    else:
+        table, id_column = "student_attendance", "admissionNo"
+    with get_connection() as conn:
+        for record_id, status in statuses.items():
+            normalized = str(status).upper()
+            if normalized in ("", "UNMARKED"):
+                conn.execute(
+                    f"DELETE FROM {table} WHERE date = ? AND {id_column} = ?",
+                    (date_str, record_id),
+                )
+            else:
+                conn.execute(
+                    f"INSERT OR REPLACE INTO {table} (date, {id_column}, status) "
+                    "VALUES (?, ?, ?)",
+                    (date_str, record_id, normalized),
+                )
+
+
+def get_daily_attendance_summary(date_str: str) -> Dict[str, int]:
+    """Summarizes active student and staff attendance for the dashboard."""
+    counts = {"eligible": 0, "marked": 0, "present": 0, "late": 0,
+              "absent": 0, "leave": 0}
+    with get_connection() as conn:
+        counts["eligible"] = int(conn.execute(
+            "SELECT COUNT(*) FROM students WHERE UPPER(COALESCE(status, '')) = 'ENROLLED'"
+        ).fetchone()[0]) + int(conn.execute(
+            "SELECT COUNT(*) FROM staff WHERE UPPER(COALESCE(status, '')) = 'ACTIVE'"
+        ).fetchone()[0])
+        rows = conn.execute(
+            "SELECT UPPER(sa.status) AS status, COUNT(*) AS total "
+            "FROM student_attendance sa JOIN students s ON s.admissionNo = sa.admissionNo "
+            "WHERE sa.date = ? AND UPPER(COALESCE(s.status, '')) = 'ENROLLED' "
+            "GROUP BY UPPER(sa.status) "
+            "UNION ALL "
+            "SELECT UPPER(sa.status) AS status, COUNT(*) AS total "
+            "FROM staff_attendance sa JOIN staff s ON s.staffId = sa.staffId "
+            "WHERE sa.date = ? AND UPPER(COALESCE(s.status, '')) = 'ACTIVE' "
+            "GROUP BY UPPER(sa.status)",
+            (date_str, date_str),
+        ).fetchall()
+    for row in rows:
+        status = str(row["status"] or "").upper()
+        total = int(row["total"])
+        if status in ("PRESENT", "P"):
+            counts["present"] += total
+        elif status == "LATE":
+            counts["late"] += total
+        elif status in ("LEAVE", "EXCUSED"):
+            counts["leave"] += total
+        elif status in ("ABSENT", "A"):
+            counts["absent"] += total
+        counts["marked"] += total
+    return counts
 
 
 # --- QUIZZES & MARKS ---
@@ -684,6 +843,592 @@ def save_app_data(key: str, value: str) -> None:
         conn.commit()
 
 
+def get_academic_terms(academic_session: str) -> List[Dict]:
+    """Return the configured term names and dates for one academic session."""
+    raw = get_app_data(f"academic_terms_{academic_session}", "") or ""
+    if not raw:
+        return []
+    try:
+        terms = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    return terms if isinstance(terms, list) else []
+
+
+def save_academic_terms(academic_session: str, terms: List[Dict]) -> None:
+    """Persist ordered, admin-configured academic terms for one session."""
+    save_app_data(f"academic_terms_{academic_session}", json.dumps(terms))
+
+
+def reconcile_academic_session_terms() -> None:
+    """Correct a session label that disagrees with the saved term start year."""
+    policy = get_progression_policy()
+    session = str(policy.get("academic_session", "")).strip()
+    terms = get_academic_terms(session)
+    match = re.fullmatch(r"(\d{4})[-/](\d{4})", session)
+    if not match or not terms:
+        return
+    try:
+        start_year = date.fromisoformat(str(terms[0].get("start_date", ""))).year
+    except (TypeError, ValueError):
+        return
+    if int(match.group(1)) == start_year:
+        return
+
+    corrected_session = f"{start_year}-{start_year + 1}"
+    if not get_academic_terms(corrected_session):
+        save_academic_terms(corrected_session, terms)
+    policy["academic_session"] = corrected_session
+    save_progression_policy(policy)
+
+
+def get_configured_academic_sessions() -> List[str]:
+    """List sessions with saved term configuration, newest first."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT key FROM application_data WHERE key LIKE 'academic_terms_%'"
+        ).fetchall()
+    sessions = []
+    for row in rows:
+        session = str(row["key"])[len("academic_terms_"):]
+        terms = get_academic_terms(session)
+        match = re.match(r"^(\d{4})[-/]", session)
+        first_start = str(terms[0].get("start_date", ""))[:4] if terms else ""
+        if match and first_start.isdigit() and int(match.group(1)) != int(first_start):
+            with get_connection() as conn:
+                existing_syllabus = conn.execute(
+                    "SELECT 1 FROM application_data WHERE key LIKE ? LIMIT 1",
+                    (f"curriculum_syllabus_{session}_%",),
+                ).fetchone()
+            if not existing_syllabus:
+                continue
+        sessions.append(session)
+    return sorted(set(sessions), reverse=True)
+
+
+def get_curriculum_syllabus(academic_session: str, class_name: str,
+                            subject_name: str) -> Dict:
+    """Load real chapter/topic records for a class, subject and academic session."""
+    key = f"curriculum_syllabus_{academic_session}_{class_name}_{subject_name}"
+    raw = get_app_data(key, "") or ""
+    if not raw:
+        return {}
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def save_curriculum_syllabus(academic_session: str, class_name: str,
+                             subject_name: str, syllabus: Dict) -> None:
+    """Save the admin-maintained chapter/topic hierarchy for a school subject."""
+    key = f"curriculum_syllabus_{academic_session}_{class_name}_{subject_name}"
+    save_app_data(key, json.dumps(syllabus, ensure_ascii=False))
+
+
+# --- WEEKLY TIMETABLE ---
+
+TIMETABLE_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
+TIMETABLE_CLASSES = [str(i) for i in range(1, 11)]
+DEFAULT_TIMETABLE_SUBJECTS = ["English", "Mathematics", "Science", "Urdu", "Computer", "Islamiat"]
+
+DEFAULT_TIMETABLE_PERIODS = [
+    {"period_id": "p1", "label": "Period 1", "start_time": "08:30", "end_time": "09:15", "kind": "lesson"},
+    {"period_id": "p2", "label": "Period 2", "start_time": "09:15", "end_time": "10:00", "kind": "lesson"},
+    {"period_id": "p3", "label": "Period 3", "start_time": "10:00", "end_time": "10:45", "kind": "lesson"},
+    {"period_id": "b1", "label": "Break", "start_time": "10:45", "end_time": "11:00", "kind": "break"},
+    {"period_id": "p4", "label": "Period 4", "start_time": "11:00", "end_time": "11:45", "kind": "lesson"},
+    {"period_id": "p5", "label": "Period 5", "start_time": "11:45", "end_time": "12:30", "kind": "lesson"},
+    {"period_id": "p6", "label": "Period 6", "start_time": "12:30", "end_time": "13:15", "kind": "lesson"},
+]
+
+
+def default_timetable_periods() -> List[Dict]:
+    """Returns a fresh copy of the standard bell schedule, including the morning break."""
+    return [dict(p) for p in DEFAULT_TIMETABLE_PERIODS]
+
+
+def default_timetable_slots(periods: List[Dict], legacy: Optional[Dict] = None) -> Dict[Tuple[int, str], Dict]:
+    """Builds the standard subject rotation, optionally seeded from the old per-class JSON."""
+    lesson_ids = [p["period_id"] for p in periods if p.get("kind") != "break"]
+    slots: Dict[Tuple[int, str], Dict] = {}
+    for day_index, day in enumerate(TIMETABLE_DAYS):
+        values = []
+        if legacy and isinstance(legacy, dict):
+            raw = legacy.get(day, [])
+            if isinstance(raw, list):
+                values = raw
+        for position, period_id in enumerate(lesson_ids):
+            if position < len(values) and str(values[position]).strip():
+                subject = str(values[position]).strip()
+            elif not values:
+                subject = DEFAULT_TIMETABLE_SUBJECTS[
+                    (day_index + position) % len(DEFAULT_TIMETABLE_SUBJECTS)
+                ]
+            else:
+                subject = ""
+            if subject:
+                slots[(day_index, period_id)] = {"subject": subject, "staff_id": ""}
+    return slots
+
+
+def timetable_monday(value=None) -> str:
+    """Returns the ISO date of the Monday for a date/ISO string (defaults to today)."""
+    if value is None:
+        value = date.today()
+    elif isinstance(value, str):
+        value = date.fromisoformat(value)
+    return (value - timedelta(days=value.weekday())).isoformat()
+
+
+def current_school_week_start(today=None) -> str:
+    """Monday of the current school week; weekends point at the upcoming Monday."""
+    if today is None:
+        today = date.today()
+    elif isinstance(today, str):
+        today = date.fromisoformat(today)
+    if today.weekday() >= 5:
+        today += timedelta(days=7 - today.weekday())
+    return timetable_monday(today)
+
+
+def get_timetable_week(week_start: str) -> Optional[Dict]:
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT week_start, week_type, label, note, updated_at "
+            "FROM timetable_weeks WHERE week_start = ?",
+            (week_start,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def ensure_timetable_week(week_start: str, week_type: str = "normal",
+                          label: str = "", note: str = "") -> None:
+    """Creates the week record when absent without overwriting an existing type/label."""
+    timestamp = datetime.now().isoformat(timespec="seconds")
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO timetable_weeks "
+            "(week_start, week_type, label, note, updated_at) VALUES (?, ?, ?, ?, ?)",
+            (week_start, week_type, label, note, timestamp)
+        )
+        conn.execute(
+            "UPDATE timetable_weeks SET updated_at = ? WHERE week_start = ?",
+            (timestamp, week_start)
+        )
+        conn.commit()
+
+
+def save_timetable_week_meta(week_start: str, week_type: str,
+                             label: str = "", note: str = "") -> None:
+    timestamp = datetime.now().isoformat(timespec="seconds")
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO timetable_weeks "
+            "(week_start, week_type, label, note, updated_at) VALUES (?, ?, ?, ?, ?)",
+            (week_start, week_type, label, note, timestamp)
+        )
+        conn.execute(
+            "UPDATE timetable_weeks SET week_type = ?, label = ?, note = ?, updated_at = ? "
+            "WHERE week_start = ?",
+            (week_type, label, note, timestamp, week_start)
+        )
+        conn.commit()
+
+
+def get_timetable_periods(week_start: str, class_name: str) -> List[Dict]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT period_id, label, start_time, end_time, kind, sort_order "
+            "FROM timetable_periods WHERE week_start = ? AND class_name = ? "
+            "ORDER BY sort_order, period_id",
+            (week_start, class_name)
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_timetable_slots(week_start: str, class_name: str) -> Dict[Tuple[int, str], Dict]:
+    slots: Dict[Tuple[int, str], Dict] = {}
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT day_index, period_id, subject, staff_id FROM timetable_slots "
+            "WHERE week_start = ? AND class_name = ?",
+            (week_start, class_name)
+        ).fetchall()
+    for row in rows:
+        slots[(int(row["day_index"]), str(row["period_id"]))] = {
+            "subject": str(row["subject"] or ""),
+            "staff_id": str(row["staff_id"] or ""),
+        }
+    return slots
+
+
+def replace_timetable_periods(week_start: str, class_name: str, periods: List[Dict]) -> None:
+    """Replaces one class's weekly bell schedule while preserving cells with stable period ids."""
+    ensure_timetable_week(week_start)
+    with get_connection() as conn:
+        existing_ids = {
+            str(row["period_id"])
+            for row in conn.execute(
+                "SELECT period_id FROM timetable_periods WHERE week_start = ? AND class_name = ?",
+                (week_start, class_name)
+            ).fetchall()
+        }
+        new_ids = {str(p["period_id"]) for p in periods}
+        removed = existing_ids - new_ids
+        if removed:
+            placeholders = ",".join("?" for _ in removed)
+            params = [week_start, class_name, *removed]
+            conn.execute(
+                f"DELETE FROM timetable_slots WHERE week_start = ? AND class_name = ? "
+                f"AND period_id IN ({placeholders})",
+                params
+            )
+            conn.execute(
+                f"DELETE FROM timetable_periods WHERE week_start = ? AND class_name = ? "
+                f"AND period_id IN ({placeholders})",
+                params
+            )
+
+        break_ids = {
+            str(p["period_id"]) for p in periods if str(p.get("kind", "lesson")) == "break"
+        }
+        if break_ids:
+            placeholders = ",".join("?" for _ in break_ids)
+            conn.execute(
+                f"DELETE FROM timetable_slots WHERE week_start = ? AND class_name = ? "
+                f"AND period_id IN ({placeholders})",
+                (week_start, class_name, *break_ids)
+            )
+
+        for order, period in enumerate(periods):
+            kind = "break" if str(period.get("kind", "lesson")) == "break" else "lesson"
+            conn.execute(
+                "INSERT OR REPLACE INTO timetable_periods "
+                "(week_start, class_name, period_id, label, start_time, end_time, kind, sort_order) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    week_start, class_name, str(period["period_id"]),
+                    str(period.get("label", "")).strip(),
+                    str(period.get("start_time", "")).strip(),
+                    str(period.get("end_time", "")).strip(),
+                    kind, order
+                )
+            )
+        conn.execute(
+            "UPDATE timetable_weeks SET updated_at = ? WHERE week_start = ?",
+            (datetime.now().isoformat(timespec="seconds"), week_start)
+        )
+        conn.commit()
+
+
+def save_timetable_slots(week_start: str, class_name: str,
+                         slots: Dict[Tuple[int, str], Dict]) -> None:
+    ensure_timetable_week(week_start)
+    with get_connection() as conn:
+        conn.execute(
+            "DELETE FROM timetable_slots WHERE week_start = ? AND class_name = ?",
+            (week_start, class_name)
+        )
+        for key, value in slots.items():
+            if not isinstance(key, tuple) or len(key) != 2:
+                continue
+            day_index, period_id = key
+            subject = str(value.get("subject", "")).strip()
+            staff_id = str(value.get("staff_id", "")).strip()
+            if not subject and not staff_id:
+                continue
+            conn.execute(
+                "INSERT OR REPLACE INTO timetable_slots "
+                "(week_start, class_name, day_index, period_id, subject, staff_id) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (week_start, class_name, int(day_index), str(period_id), subject, staff_id)
+            )
+        conn.execute(
+            "UPDATE timetable_weeks SET updated_at = ? WHERE week_start = ?",
+            (datetime.now().isoformat(timespec="seconds"), week_start)
+        )
+        conn.commit()
+
+
+def get_timetable_slot_count(week_start: str, class_name: str, period_id: str) -> int:
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS total FROM timetable_slots "
+            "WHERE week_start = ? AND class_name = ? AND period_id = ? "
+            "AND (TRIM(subject) != '' OR TRIM(staff_id) != '')",
+            (week_start, class_name, period_id)
+        ).fetchone()
+    return int(row["total"]) if row else 0
+
+
+def timetable_week_has_data(week_start: str, class_name: str) -> bool:
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS total FROM timetable_periods "
+            "WHERE week_start = ? AND class_name = ?",
+            (week_start, class_name)
+        ).fetchone()
+    return bool(row and row["total"])
+
+
+def get_timetable_classes_for_week(week_start: str) -> List[str]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT class_name FROM timetable_periods WHERE week_start = ? "
+            "ORDER BY CAST(class_name AS INTEGER)",
+            (week_start,)
+        ).fetchall()
+    return [str(row["class_name"]) for row in rows]
+
+
+def get_latest_timetable_week_for_class(class_name: str, before_week: str) -> Optional[str]:
+    """Most recent non-holiday week before the selected week that has periods for this class."""
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT w.week_start FROM timetable_weeks w "
+            "JOIN timetable_periods p ON p.week_start = w.week_start "
+            "WHERE p.class_name = ? AND w.week_start < ? AND w.week_type != 'holiday' "
+            "GROUP BY w.week_start ORDER BY w.week_start DESC LIMIT 1",
+            (class_name, before_week)
+        ).fetchone()
+    return str(row["week_start"]) if row else None
+
+
+def get_saved_timetable_weeks() -> List[Dict]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT w.week_start, w.week_type, w.label, w.note, w.updated_at, "
+            "COUNT(DISTINCT p.class_name) AS class_count "
+            "FROM timetable_weeks w LEFT JOIN timetable_periods p "
+            "ON p.week_start = w.week_start "
+            "GROUP BY w.week_start ORDER BY w.week_start DESC"
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def copy_timetable_week(source_week: str, target_week: str,
+                        scope: str = "all", class_name: str = "") -> Dict:
+    """Copies periods and subject cells into a target week. Returns copied/skipped classes."""
+    if source_week == target_week:
+        return {"copied": [], "skipped": []}
+
+    if scope == "class":
+        classes = [class_name] if timetable_week_has_data(source_week, class_name) else []
+        skipped = [] if classes else [class_name]
+    else:
+        classes = get_timetable_classes_for_week(source_week)
+        skipped = [c for c in TIMETABLE_CLASSES if c not in classes]
+
+    sources = {cls: source_week for cls in classes}
+    result = copy_timetable_sources(sources, target_week)
+    result["skipped"] = sorted(
+        set(skipped) | set(result["skipped"]),
+        key=lambda value: (int(value) if str(value).isdigit() else 9999, str(value)),
+    )
+    return result
+
+
+def copy_timetable_selection(source_week: str, target_week: str, class_name: str,
+                             scope: str, subject: str = "", day_index: int = 0) -> Dict:
+    """Copy one subject for the week or one class-day, preserving other target cells."""
+    if source_week == target_week or scope not in {"subject", "day"}:
+        return {"copied": [], "skipped": []}
+
+    timestamp = datetime.now().isoformat(timespec="seconds")
+    with get_connection() as conn:
+        periods = conn.execute(
+            "SELECT period_id, label, start_time, end_time, kind, sort_order "
+            "FROM timetable_periods WHERE week_start = ? AND class_name = ?",
+            (source_week, class_name),
+        ).fetchall()
+        if not periods:
+            return {"copied": [], "skipped": [class_name]}
+
+        if scope == "subject":
+            rows = conn.execute(
+                "SELECT day_index, period_id, subject, staff_id FROM timetable_slots "
+                "WHERE week_start = ? AND class_name = ? AND subject = ?",
+                (source_week, class_name, subject),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT day_index, period_id, subject, staff_id FROM timetable_slots "
+                "WHERE week_start = ? AND class_name = ? AND day_index = ?",
+                (source_week, class_name, int(day_index)),
+            ).fetchall()
+        if not rows:
+            return {"copied": [], "skipped": [class_name]}
+
+        conn.execute(
+            "INSERT OR IGNORE INTO timetable_weeks "
+            "(week_start, week_type, label, note, updated_at) "
+            "VALUES (?, 'normal', '', '', ?)",
+            (target_week, timestamp),
+        )
+        conn.executemany(
+            "INSERT INTO timetable_periods "
+            "(week_start, class_name, period_id, label, start_time, end_time, kind, sort_order) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(week_start, class_name, period_id) DO UPDATE SET "
+            "label=excluded.label, start_time=excluded.start_time, end_time=excluded.end_time, "
+            "kind=excluded.kind, sort_order=excluded.sort_order",
+            [(target_week, class_name, row["period_id"], row["label"], row["start_time"],
+              row["end_time"], row["kind"], row["sort_order"]) for row in periods],
+        )
+        if scope == "subject":
+            conn.execute(
+                "DELETE FROM timetable_slots WHERE week_start = ? AND class_name = ? AND subject = ?",
+                (target_week, class_name, subject),
+            )
+            conn.executemany(
+                "DELETE FROM timetable_slots WHERE week_start = ? AND class_name = ? "
+                "AND day_index = ? AND period_id = ?",
+                [(target_week, class_name, row["day_index"], row["period_id"]) for row in rows],
+            )
+        else:
+            conn.execute(
+                "DELETE FROM timetable_slots WHERE week_start = ? AND class_name = ? AND day_index = ?",
+                (target_week, class_name, int(day_index)),
+            )
+        conn.executemany(
+            "INSERT INTO timetable_slots "
+            "(week_start, class_name, day_index, period_id, subject, staff_id) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [(target_week, class_name, row["day_index"], row["period_id"],
+              row["subject"], row["staff_id"]) for row in rows],
+        )
+        conn.execute(
+            "UPDATE timetable_weeks SET updated_at = ? WHERE week_start = ?",
+            (timestamp, target_week),
+        )
+    return {"copied": [class_name], "skipped": []}
+
+
+def get_latest_timetable_sources(target_week: str,
+                                classes: Optional[List[str]] = None) -> Dict[str, str]:
+    """Finds each class's latest saved non-holiday timetable before target_week."""
+    classes = classes or list(TIMETABLE_CLASSES)
+    sources = {}
+    for class_name in classes:
+        source_week = get_latest_timetable_week_for_class(class_name, target_week)
+        if source_week:
+            sources[class_name] = source_week
+    return sources
+
+
+def copy_timetable_sources(sources: Dict[str, str], target_week: str) -> Dict:
+    """Atomically replaces target class schedules using a per-class source-week map."""
+    if not sources:
+        return {"copied": [], "skipped": []}
+
+    timestamp = datetime.now().isoformat(timespec="seconds")
+    copied, skipped = [], []
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO timetable_weeks "
+            "(week_start, week_type, label, note, updated_at) VALUES (?, 'normal', '', '', ?)",
+            (target_week, timestamp),
+        )
+        for class_name, source_week in sources.items():
+            rows = conn.execute(
+                "SELECT period_id, label, start_time, end_time, kind, sort_order "
+                "FROM timetable_periods WHERE week_start = ? AND class_name = ? "
+                "ORDER BY sort_order, period_id",
+                (source_week, class_name),
+            ).fetchall()
+            if not rows:
+                skipped.append(class_name)
+                continue
+            slot_rows = conn.execute(
+                "SELECT day_index, period_id, subject, staff_id FROM timetable_slots "
+                "WHERE week_start = ? AND class_name = ?",
+                (source_week, class_name),
+            ).fetchall()
+
+            conn.execute(
+                "DELETE FROM timetable_slots WHERE week_start = ? AND class_name = ?",
+                (target_week, class_name),
+            )
+            conn.execute(
+                "DELETE FROM timetable_periods WHERE week_start = ? AND class_name = ?",
+                (target_week, class_name),
+            )
+            conn.executemany(
+                "INSERT INTO timetable_periods "
+                "(week_start, class_name, period_id, label, start_time, end_time, kind, sort_order) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [(target_week, class_name, row["period_id"], row["label"],
+                  row["start_time"], row["end_time"], row["kind"], row["sort_order"])
+                 for row in rows],
+            )
+            conn.executemany(
+                "INSERT INTO timetable_slots "
+                "(week_start, class_name, day_index, period_id, subject, staff_id) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                [(target_week, class_name, row["day_index"], row["period_id"],
+                  row["subject"], row["staff_id"]) for row in slot_rows],
+            )
+            copied.append(class_name)
+
+        conn.execute(
+            "UPDATE timetable_weeks SET updated_at = ? WHERE week_start = ?",
+            (timestamp, target_week),
+        )
+    return {"copied": copied, "skipped": skipped}
+
+
+def apply_timetable_structure(source_week: str, source_class: str, target_week: str,
+                              target_classes: List[str]) -> List[str]:
+    """Copies only the period skeleton to other classes, preserving matching subject cells."""
+    periods = get_timetable_periods(source_week, source_class)
+    if not periods:
+        return []
+    ensure_timetable_week(target_week)
+    applied = []
+    for cls in target_classes:
+        if cls == source_class and target_week == source_week:
+            continue
+        replace_timetable_periods(target_week, cls, periods)
+        applied.append(cls)
+    return applied
+
+
+def _seed_timetable_if_needed() -> None:
+    """One-time migration from the old per-class JSON timetable into the weekly tables."""
+    if get_app_data("timetable_seed_v1"):
+        return
+    with get_connection() as conn:
+        existing = conn.execute("SELECT COUNT(*) AS total FROM timetable_weeks").fetchone()
+    if existing and existing["total"]:
+        save_app_data("timetable_seed_v1", "1")
+        return
+
+    week_start = current_school_week_start()
+    ensure_timetable_week(week_start)
+    legacy = {}
+    raw = get_app_data("timetable_class_1", "")
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                legacy = parsed
+        except Exception:
+            legacy = {}
+
+    for class_name in TIMETABLE_CLASSES:
+        periods = default_timetable_periods()
+        seed_legacy = legacy if class_name == "1" else None
+        replace_timetable_periods(week_start, class_name, periods)
+        save_timetable_slots(
+            week_start,
+            class_name,
+            default_timetable_slots(periods, seed_legacy)
+        )
+    save_app_data("timetable_seed_v1", "1")
+
+
 # --- 360° PROFILE DATA AGGREGATION HELPERS ---
 
 def get_student_attendance_history(admission_no: str) -> List[Dict[str, str]]:
@@ -700,75 +1445,262 @@ def get_student_attendance_history(admission_no: str) -> List[Dict[str, str]]:
     return records
 
 
-def get_student_fee_ledger(admission_no: str) -> List[Dict]:
-    """Aggregates monthly tuition, lab, sports, utilities, status, and payment timestamps for student."""
-    ledger = []
-    tuition = float(get_app_data("fee_tuition", "5000"))
-    it_lab = float(get_app_data("fee_itlab", "1000"))
-    sports = float(get_app_data("fee_sports", "800"))
-    utilities = float(get_app_data("fee_utilities", "700"))
-    total_monthly = tuition + it_lab + sports + utilities
-    due_day = int(get_app_data("fee_dueDay", "10"))
+def _fee_month_values(month_key: str) -> Tuple[int, int]:
+    try:
+        parsed = datetime.strptime(month_key, "%Y_%m")
+    except ValueError as exc:
+        raise ValueError("Billing month must use YYYY_MM format.") from exc
+    return parsed.year, parsed.month
 
-    prefix = f"fee_status_{admission_no}_"
+
+def _validate_transaction_date(value: str) -> str:
+    value = str(value).strip()
+    try:
+        date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("Transaction date must use YYYY-MM-DD format.") from exc
+    if len(value) != 10:
+        raise ValueError("Transaction date must use YYYY-MM-DD format.")
+    return value
+
+
+def create_fee_vouchers(admission_numbers: List[str], month_key: str,
+                        tuition: float, it_lab: float, sports: float,
+                        utilities: float, due_day: int = 10) -> Dict[str, int]:
+    """Creates one immutable monthly charge per student; repeated calls are safe."""
+    year, month = _fee_month_values(month_key)
+    due_date = date(year, month, min(max(1, int(due_day)), 28)).isoformat()
+    tuition, it_lab, sports, utilities = map(
+        float, (tuition, it_lab, sports, utilities)
+    )
+    amount = tuition + it_lab + sports + utilities
+    if amount < 0:
+        raise ValueError("Voucher amount cannot be negative.")
+    created = existing = 0
+    timestamp = datetime.now().isoformat(timespec="seconds")
     with get_connection() as conn:
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT key, value FROM application_data WHERE key LIKE ? ORDER BY key DESC",
-            (f"{prefix}%",)
+        for admission_no in dict.fromkeys(str(value) for value in admission_numbers):
+            cursor = conn.execute(
+                "INSERT OR IGNORE INTO fee_vouchers "
+                "(admissionNo, monthKey, tuition, itLab, sports, utilities, amount, dueDate, createdAt) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (admission_no, month_key, tuition, it_lab, sports, utilities,
+                 amount, due_date, timestamp),
+            )
+            if cursor.rowcount:
+                created += 1
+            else:
+                existing += 1
+    return {"created": created, "existing": existing, "total": created + existing}
+
+
+def create_fee_vouchers_for_class(class_name: str, month_key: str) -> Dict[str, int]:
+    """Issues the configured monthly fee voucher to enrolled students in a class."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT admissionNo FROM students WHERE className = ? "
+            "AND UPPER(COALESCE(status, '')) = 'ENROLLED' ORDER BY admissionNo",
+            (str(class_name),),
+        ).fetchall()
+    return create_fee_vouchers(
+        [str(row["admissionNo"]) for row in rows], month_key,
+        float(get_app_data("fee_tuition", "5000")),
+        float(get_app_data("fee_itlab", "1000")),
+        float(get_app_data("fee_sports", "800")),
+        float(get_app_data("fee_utilities", "700")),
+        int(get_app_data("fee_dueDay", "10")),
+    )
+
+
+def get_fee_ledger_for_class_month(class_name: str, month_key: str) -> List[Dict]:
+    """Returns enrolled students and actual charges/payments for a selected month."""
+    _fee_month_values(month_key)
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT s.admissionNo, s.firstName, s.middleName, s.lastName, "
+            "v.id AS voucher_id, v.amount AS billed_amount, v.dueDate AS due_date, "
+            "COALESCE(p.paid_amount, 0) AS paid_amount, p.paid_date "
+            "FROM students s "
+            "LEFT JOIN fee_vouchers v ON v.admissionNo = s.admissionNo AND v.monthKey = ? "
+            "LEFT JOIN (SELECT voucherId, SUM(amount) AS paid_amount, MAX(paidAt) AS paid_date "
+            "FROM fee_payments GROUP BY voucherId) p ON p.voucherId = v.id "
+            "WHERE s.className = ? AND UPPER(COALESCE(s.status, '')) = 'ENROLLED' "
+            "ORDER BY s.admissionNo",
+            (month_key, str(class_name)),
+        ).fetchall()
+    records = []
+    for row in rows:
+        billed = float(row["billed_amount"] or 0.0)
+        paid = float(row["paid_amount"] or 0.0)
+        if row["voucher_id"] is None:
+            status = "Not Billed"
+            balance = 0.0
+        else:
+            balance = max(0.0, billed - paid)
+            status = "Paid" if balance <= 0.005 else "Partial" if paid > 0 else "Pending"
+        full_name = " ".join(
+            str(row[key] or "").strip()
+            for key in ("firstName", "middleName", "lastName")
+            if str(row[key] or "").strip()
         )
-        rows = cursor.fetchall()
-        for r in rows:
-            k = r["key"]
-            status = r["value"]
-            month_part = k[len(prefix):]
-            pay_date = get_app_data(f"fee_date_{admission_no}_{month_part}", "-")
-            try:
-                parts = month_part.split("_")
-                formatted_month = datetime(int(parts[0]), int(parts[1]), 1).strftime("%B %Y")
-                due_date = f"{parts[0]}-{parts[1]}-{due_day:02d}"
-            except Exception:
-                formatted_month = month_part
-                due_date = f"{month_part}-{due_day:02d}"
+        records.append({
+            "admission_no": str(row["admissionNo"]),
+            "full_name": full_name,
+            "voucher_id": row["voucher_id"],
+            "billed_amount": billed,
+            "paid_amount": paid,
+            "balance": balance,
+            "due_date": str(row["due_date"] or ""),
+            "paid_date": str(row["paid_date"] or ""),
+            "status": status,
+        })
+    return records
 
-            ledger.append({
-                "month_key": month_part,
-                "month_label": formatted_month,
-                "tuition": tuition,
-                "it_lab": it_lab,
-                "sports": sports,
-                "utilities": utilities,
-                "total": total_monthly,
-                "due_date": due_date,
-                "status": status,
-                "paid_date": pay_date
-            })
 
-    if not ledger:
-        now = datetime.now()
-        for i in range(3):
-            y = now.year
-            m = now.month - i
-            if m <= 0:
-                m += 12
-                y -= 1
-            m_key = f"{y}_{m:02d}"
-            m_label = datetime(y, m, 1).strftime("%B %Y")
-            st = get_app_data(f"fee_status_{admission_no}_{m_key}", "Paid" if i > 0 else "Pending")
-            p_date = get_app_data(f"fee_date_{admission_no}_{m_key}", f"{y}-{m:02d}-05" if st == "Paid" else "-")
-            ledger.append({
-                "month_key": m_key,
-                "month_label": m_label,
-                "tuition": tuition,
-                "it_lab": it_lab,
-                "sports": sports,
-                "utilities": utilities,
-                "total": total_monthly,
-                "due_date": f"{y}-{m:02d}-{due_day:02d}",
-                "status": st,
-                "paid_date": p_date
-            })
+def record_fee_payment(voucher_id: int, amount: float, paid_at: str,
+                       method: str, reference: str = "") -> int:
+    """Records a payment against an issued fee voucher, disallowing overpayment."""
+    amount = float(amount)
+    method = str(method).strip()
+    if amount <= 0:
+        raise ValueError("Payment amount must be greater than zero.")
+    if not method:
+        raise ValueError("Payment method is required.")
+    paid_at = _validate_transaction_date(paid_at)
+    with get_connection() as conn:
+        voucher = conn.execute(
+            "SELECT amount FROM fee_vouchers WHERE id = ?", (int(voucher_id),)
+        ).fetchone()
+        if not voucher:
+            raise ValueError("Fee voucher was not found.")
+        paid = float(conn.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM fee_payments WHERE voucherId = ?",
+            (int(voucher_id),),
+        ).fetchone()[0])
+        balance = float(voucher["amount"]) - paid
+        if amount > balance + 0.005:
+            raise ValueError(f"Payment exceeds the outstanding balance of {balance:.2f}.")
+        cursor = conn.execute(
+            "INSERT INTO fee_payments (voucherId, amount, paidAt, method, reference) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (int(voucher_id), amount, str(paid_at), method, str(reference).strip()),
+        )
+        return int(cursor.lastrowid)
+
+
+def get_fee_payments(voucher_id: int) -> List[Dict]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT id, amount, paidAt AS paid_at, method, reference "
+            "FROM fee_payments WHERE voucherId = ? ORDER BY paidAt, id",
+            (int(voucher_id),),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_student_fee_ledger(admission_no: str) -> List[Dict]:
+    """Returns only fee vouchers and payment transactions actually recorded."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT v.monthKey AS month_key, v.tuition, v.itLab AS it_lab, "
+            "v.sports, v.utilities, v.amount AS total, v.dueDate AS due_date, "
+            "COALESCE(p.paid_amount, 0) AS paid_amount, p.paid_date "
+            "FROM fee_vouchers v LEFT JOIN ("
+            "SELECT voucherId, SUM(amount) AS paid_amount, MAX(paidAt) AS paid_date "
+            "FROM fee_payments GROUP BY voucherId) p ON p.voucherId = v.id "
+            "WHERE v.admissionNo = ? ORDER BY v.monthKey DESC",
+            (admission_no,),
+        ).fetchall()
+    ledger = []
+    for row in rows:
+        item = dict(row)
+        item["month_label"] = datetime.strptime(item["month_key"], "%Y_%m").strftime("%B %Y")
+        item["paid_amount"] = float(item["paid_amount"] or 0.0)
+        item["balance"] = max(0.0, float(item["total"]) - item["paid_amount"])
+        item["status"] = (
+            "Paid" if item["balance"] <= 0.005
+            else "Partial" if item["paid_amount"] > 0 else "Pending"
+        )
+        item["paid_date"] = str(item["paid_date"] or "-")
+        ledger.append(item)
     return ledger
+
+
+def record_payroll_batch(pay_month: str, disbursements: List[Dict],
+                         disbursed_at: str, method: str,
+                         reference: str = "") -> Dict[str, int]:
+    """Atomically records one actual payroll disbursement per employee/month."""
+    _fee_month_values(pay_month)
+    if not str(method).strip():
+        raise ValueError("Payment method is required.")
+    disbursed_at = _validate_transaction_date(disbursed_at)
+    created = existing = 0
+    with get_connection() as conn:
+        for item in disbursements:
+            staff_id = str(item["staff_id"])
+            amount = float(item["amount"])
+            if amount <= 0:
+                raise ValueError("Payroll amounts must be greater than zero.")
+            if not conn.execute(
+                "SELECT 1 FROM staff WHERE staffId = ?", (staff_id,)
+            ).fetchone():
+                raise ValueError(f"Staff member {staff_id} was not found.")
+            cursor = conn.execute(
+                "INSERT OR IGNORE INTO payroll_disbursements "
+                "(staffId, payMonth, amount, disbursedAt, method, reference) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (staff_id, pay_month, amount, str(disbursed_at), str(method).strip(),
+                 str(reference).strip()),
+            )
+            if cursor.rowcount:
+                created += 1
+            else:
+                existing += 1
+    return {"created": created, "existing": existing}
+
+
+def get_payroll_disbursements(pay_month: str) -> Dict[str, Dict]:
+    _fee_month_values(pay_month)
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT id, staffId AS staff_id, payMonth AS pay_month, amount, "
+            "disbursedAt AS disbursed_at, method, reference "
+            "FROM payroll_disbursements WHERE payMonth = ?",
+            (pay_month,),
+        ).fetchall()
+    return {str(row["staff_id"]): dict(row) for row in rows}
+
+
+def get_finance_month_summary(month_key: str) -> Dict[str, float]:
+    """Returns actual billed, collected, outstanding, and payroll cash movements."""
+    _fee_month_values(month_key)
+    with get_connection() as conn:
+        fee = conn.execute(
+            "SELECT COALESCE(SUM(v.amount), 0) AS billed, "
+            "COALESCE(SUM(p.paid_amount), 0) AS paid_on_vouchers "
+            "FROM fee_vouchers v LEFT JOIN ("
+            "SELECT voucherId, SUM(amount) AS paid_amount FROM fee_payments GROUP BY voucherId"
+            ") p ON p.voucherId = v.id WHERE v.monthKey = ?",
+            (month_key,),
+        ).fetchone()
+        collected = conn.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM fee_payments "
+            "WHERE substr(paidAt, 1, 7) = ?", (month_key.replace("_", "-"),),
+        ).fetchone()[0]
+        payroll = conn.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM payroll_disbursements "
+            "WHERE substr(disbursedAt, 1, 7) = ?", (month_key.replace("_", "-"),),
+        ).fetchone()[0]
+    billed = float(fee["billed"] or 0.0)
+    collected = float(collected or 0.0)
+    payroll_paid = float(payroll or 0.0)
+    return {
+        "billed": billed,
+        "collected": collected,
+        "outstanding": max(0.0, billed - float(fee["paid_on_vouchers"] or 0.0)),
+        "payroll_paid": payroll_paid,
+        "net_cashflow": collected - payroll_paid,
+    }
 
 
 def get_student_exam_history(admission_no: str, class_name: Optional[str] = None) -> List[Dict]:
@@ -829,27 +1761,30 @@ def get_student_exam_history(admission_no: str, class_name: Optional[str] = None
 
 
 def get_staff_payroll_history(staff_id: str, monthly_salary: float) -> List[Dict]:
-    """Compiles historical monthly salary disbursement entries, amounts, and statuses for staff."""
+    """Returns only recorded payroll disbursements for a staff member."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT payMonth AS month_key, amount, disbursedAt AS disbursed_date, "
+            "method, reference FROM payroll_disbursements "
+            "WHERE staffId = ? ORDER BY payMonth DESC",
+            (staff_id,),
+        ).fetchall()
     payroll = []
-    now = datetime.now()
-    for i in range(6):
-        y = now.year
-        m = now.month - i
-        if m <= 0:
-            m += 12
-            y -= 1
-        m_key = f"{y}_{m:02d}"
-        m_label = datetime(y, m, 1).strftime("%B %Y")
-        key = f"payroll_status_{staff_id}_{m_key}"
-        status = get_app_data(key, "Disbursed" if i > 0 else "Pending")
-        disbursed_date = f"{y}-{m:02d}-28" if status == "Disbursed" else "-"
+    for row in rows:
+        month_key = str(row["month_key"])
+        try:
+            month_label = datetime.strptime(month_key, "%Y_%m").strftime("%B %Y")
+        except ValueError:
+            month_label = month_key
         payroll.append({
-            "month_key": m_key,
-            "month_label": m_label,
-            "salary": monthly_salary,
+            "month_key": month_key,
+            "month_label": month_label,
+            "salary": float(row["amount"]),
             "allowances": 0.0,
-            "net_payable": monthly_salary,
-            "status": status,
-            "disbursed_date": disbursed_date
+            "net_payable": float(row["amount"]),
+            "status": "Disbursed",
+            "disbursed_date": str(row["disbursed_date"]),
+            "method": str(row["method"]),
+            "reference": str(row["reference"] or ""),
         })
     return payroll

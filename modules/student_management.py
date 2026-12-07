@@ -3,13 +3,8 @@ Student Management Module for School Management System.
 Redesigned with ModernCard containers, StatusBadge chips, and unified Enterprise admission forms.
 """
 from typing import Optional
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QFrame, QTableWidget, QTableWidgetItem, QHeaderView, QLineEdit,
-    QComboBox, QDialog, QMessageBox, QStackedWidget,
-    QScrollArea, QGridLayout, QTabWidget
-)
-from PySide6.QtGui import QFont, QColor
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QTableWidget, QTableWidgetItem, QHeaderView, QLineEdit, QComboBox, QMessageBox, QStackedWidget, QScrollArea, QGridLayout, QTabWidget
+from PySide6.QtGui import QFont
 from PySide6.QtCore import Qt, Signal, QTimer
 import core.theme as theme
 import core.database as db
@@ -92,7 +87,7 @@ class StudentAdmissionForm(QWidget):
         if self.student:
             self.adm_no_input.setText(self.student.admission_no)
             self.adm_no_input.setReadOnly(True)
-            self.adm_no_input.setStyleSheet("QLineEdit { background-color: #F8FAFC; color: #64748B; border: 1.5px solid #E2E8F0; border-radius: 8px; padding: 0 12px; }")
+            self.adm_no_input.setStyleSheet(f"QLineEdit {{ background-color: {theme.SURFACE_MUTED}; color: {theme.TEXT_SECONDARY}; border: 1.5px solid {theme.BORDER_COLOR}; border-radius: 8px; padding: 0 12px; }}")
         else:
             self.adm_no_input.setPlaceholderText("Auto-generated if left blank")
         grid1.addWidget(FormFieldGroup("Admission Number", self.adm_no_input, required=False, helper_text="System-assigned unique student identifier"), 0, 0)
@@ -353,20 +348,6 @@ class StudentAdmissionForm(QWidget):
         self.cancelled.emit()
 
 
-class StudentEditDialog(QDialog):
-    """Dialog window embedding the unified StudentAdmissionForm for viewing/editing student records."""
-    def __init__(self, student: Student, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(f"Edit Student Record — #{student.admission_no} {student.get_full_name()}")
-        self.resize(880, 720)
-        theme.apply_page_background(self)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 12, 12, 12)
-
-        self.form = StudentAdmissionForm(parent=self, student=student, is_dialog_mode=True)
-        self.form.saved.connect(self.accept)
-        self.form.cancelled.connect(self.reject)
-        lay.addWidget(self.form)
 
 
 class StudentManagementView(QWidget):
@@ -761,11 +742,13 @@ class StudentManagementView(QWidget):
 
     def generate_bulk_fee_challans(self):
         cls = getattr(self, "current_roster_class", "1")
-        students = [s for s in db.get_all_students() if s.class_name == cls]
+        month_key = date.today().strftime("%Y_%m")
+        result = db.create_fee_vouchers_for_class(cls, month_key)
         QMessageBox.information(
             self, "Bulk Fee Challans Generated",
-            f"Successfully generated {len(students)} fee vouchers for Class {cls}!\n"
-            f"Tuition and term charges ready for processing in Finance Center."
+            f"Created {result['created']} fee voucher(s) for Class {cls} in "
+            f"{date.today().strftime('%B %Y')}. "
+            f"{result['existing']} already existed and were left unchanged."
         )
 
     # --- 5. SEARCHABLE DIRECTORY / ARCHIVES ---
@@ -977,7 +960,7 @@ class StudentManagementView(QWidget):
         title_hbox.setSpacing(12)
         self.lbl_profile_name = QLabel("Student Full Name")
         self.lbl_profile_name.setFont(QFont(theme.FONT_FAMILY, 18, QFont.Bold))
-        self.lbl_profile_name.setStyleSheet("color: #0F172A;")
+        self.lbl_profile_name.setStyleSheet(f"color: {theme.TEXT_PRIMARY};")
         title_hbox.addWidget(self.lbl_profile_name)
 
         self.badge_profile_status = StatusBadge("ENROLLED", "success")
@@ -994,7 +977,7 @@ class StudentManagementView(QWidget):
         badges_hbox.addWidget(self.badge_profile_class)
 
         self.lbl_profile_meta = QLabel("Father: Tariq Mehmood  •  Contact: 0300-1234567  •  B-Form: 37405-1234567-1")
-        self.lbl_profile_meta.setStyleSheet("color: #64748B; font-size: 13px; font-weight: 500;")
+        self.lbl_profile_meta.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; font-size: 13px; font-weight: 500;")
         badges_hbox.addWidget(self.lbl_profile_meta)
         badges_hbox.addStretch()
         info_vbox.addLayout(badges_hbox)
@@ -1043,7 +1026,7 @@ class StudentManagementView(QWidget):
                 border: 1px solid {theme.PRIMARY};
             }}
             QTabBar::tab:hover:!selected {{
-                background: #F1F5F9;
+                background: {theme.SURFACE_MUTED};
                 color: {theme.TEXT_PRIMARY};
             }}
         """)
@@ -1126,7 +1109,7 @@ class StudentManagementView(QWidget):
 
         self.lbl_exam_empty = QLabel("No examination records logged yet for this student.")
         self.lbl_exam_empty.setAlignment(Qt.AlignCenter)
-        self.lbl_exam_empty.setStyleSheet("color: #64748B; font-size: 13px; font-weight: 500; padding: 24px;")
+        self.lbl_exam_empty.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; font-size: 13px; font-weight: 500; padding: 24px;")
         c_lay.addWidget(self.lbl_exam_empty)
 
         lay.addWidget(card)
@@ -1175,7 +1158,7 @@ class StudentManagementView(QWidget):
 
         self.lbl_att_empty = QLabel("No attendance entries recorded yet for this student.")
         self.lbl_att_empty.setAlignment(Qt.AlignCenter)
-        self.lbl_att_empty.setStyleSheet("color: #64748B; font-size: 13px; font-weight: 500; padding: 24px;")
+        self.lbl_att_empty.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; font-size: 13px; font-weight: 500; padding: 24px;")
         c_lay.addWidget(self.lbl_att_empty)
 
         lay.addWidget(card)
@@ -1269,7 +1252,7 @@ class StudentManagementView(QWidget):
 
         self.lbl_prog_empty = QLabel("No academic progression or promotion history logged yet for this student.")
         self.lbl_prog_empty.setAlignment(Qt.AlignCenter)
-        self.lbl_prog_empty.setStyleSheet("color: #64748B; font-size: 13px; font-weight: 500; padding: 24px;")
+        self.lbl_prog_empty.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; font-size: 13px; font-weight: 500; padding: 24px;")
         c_lay.addWidget(self.lbl_prog_empty)
 
         lay.addWidget(card)
@@ -1323,9 +1306,9 @@ class StudentManagementView(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(4)
         lbl_title = QLabel(label.upper())
-        lbl_title.setStyleSheet("color: #64748B; font-size: 11px; font-weight: 700; letter-spacing: 0.5px;")
+        lbl_title.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; font-size: 11px; font-weight: 700; letter-spacing: 0.5px;")
         lbl_val = QLabel(str(value) if value and str(value).strip() else "—")
-        lbl_val.setStyleSheet("color: #0F172A; font-size: 14px; font-weight: 600;")
+        lbl_val.setStyleSheet(f"color: {theme.TEXT_PRIMARY}; font-size: 14px; font-weight: 600;")
         lbl_val.setWordWrap(True)
         lay.addWidget(lbl_title)
         lay.addWidget(lbl_val)
@@ -1489,7 +1472,7 @@ class StudentManagementView(QWidget):
     def populate_student_fees(self, s: Student):
         ledger = db.get_student_fee_ledger(s.admission_no)
         tot_billed = sum(r["total"] for r in ledger)
-        tot_paid = sum(r["total"] for r in ledger if r["status"] == "Paid")
+        tot_paid = sum(r["paid_amount"] for r in ledger)
         tot_due = tot_billed - tot_paid
 
         self.metric_fee_billed.set_value(f"Rs. {tot_billed:,.0f}")
