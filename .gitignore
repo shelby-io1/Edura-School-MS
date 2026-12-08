@@ -45,6 +45,8 @@ scratch/
 .DS_Store
 Thumbs.db
 
-# Locally uploaded ID photos (runtime data)
+# Locally uploaded ID photos & official assets (runtime data)
 assets/student_photos/
 assets/staff_photos/
+assets/stamps/
+assets/signatures/

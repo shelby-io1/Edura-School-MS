@@ -8,6 +8,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtCore import Qt, Signal, QTimer
 import core.theme as theme
 import core.database as db
+from core.currency import format_currency
 from core.models import Student
 from core.widgets import (
     ModernCard, StatusBadge, PageHeader, ModernSearchBar, PaginationBar,
@@ -1172,9 +1173,9 @@ class StudentManagementView(QWidget):
 
         m_row = QHBoxLayout()
         m_row.setSpacing(14)
-        self.metric_fee_billed = MetricCard("Total Billed Dues", "Rs. 0", "💳", theme.INFO, theme.INFO_LIGHT)
-        self.metric_fee_paid = MetricCard("Total Paid / Cleared", "Rs. 0", "✅", theme.SECONDARY, theme.SECONDARY_LIGHT)
-        self.metric_fee_outstanding = MetricCard("Outstanding Balance", "Rs. 0", "⏳", theme.WARNING, theme.WARNING_LIGHT)
+        self.metric_fee_billed = MetricCard("Total Billed Dues", format_currency(0), "💳", theme.INFO, theme.INFO_LIGHT)
+        self.metric_fee_paid = MetricCard("Total Paid / Cleared", format_currency(0), "✅", theme.SECONDARY, theme.SECONDARY_LIGHT)
+        self.metric_fee_outstanding = MetricCard("Outstanding Balance", format_currency(0), "⏳", theme.WARNING, theme.WARNING_LIGHT)
         m_row.addWidget(self.metric_fee_billed)
         m_row.addWidget(self.metric_fee_paid)
         m_row.addWidget(self.metric_fee_outstanding)
@@ -1475,18 +1476,18 @@ class StudentManagementView(QWidget):
         tot_paid = sum(r["paid_amount"] for r in ledger)
         tot_due = tot_billed - tot_paid
 
-        self.metric_fee_billed.set_value(f"Rs. {tot_billed:,.0f}")
-        self.metric_fee_paid.set_value(f"Rs. {tot_paid:,.0f}")
-        self.metric_fee_outstanding.set_value(f"Rs. {tot_due:,.0f}")
+        self.metric_fee_billed.set_value(format_currency(tot_billed))
+        self.metric_fee_paid.set_value(format_currency(tot_paid))
+        self.metric_fee_outstanding.set_value(format_currency(tot_due))
 
         self.profile_fee_table.setRowCount(len(ledger))
         for row, r in enumerate(ledger):
             self.profile_fee_table.setItem(row, 0, QTableWidgetItem(r["month_label"]))
-            self.profile_fee_table.setItem(row, 1, QTableWidgetItem(f"Rs. {r['tuition']:,.0f}"))
-            self.profile_fee_table.setItem(row, 2, QTableWidgetItem(f"Rs. {r['it_lab']:,.0f}"))
-            self.profile_fee_table.setItem(row, 3, QTableWidgetItem(f"Rs. {r['sports']:,.0f}"))
-            self.profile_fee_table.setItem(row, 4, QTableWidgetItem(f"Rs. {r['utilities']:,.0f}"))
-            self.profile_fee_table.setItem(row, 5, QTableWidgetItem(f"Rs. {r['total']:,.0f}"))
+            self.profile_fee_table.setItem(row, 1, QTableWidgetItem(format_currency(r["tuition"])))
+            self.profile_fee_table.setItem(row, 2, QTableWidgetItem(format_currency(r["it_lab"])))
+            self.profile_fee_table.setItem(row, 3, QTableWidgetItem(format_currency(r["sports"])))
+            self.profile_fee_table.setItem(row, 4, QTableWidgetItem(format_currency(r["utilities"])))
+            self.profile_fee_table.setItem(row, 5, QTableWidgetItem(format_currency(r["total"])))
             self.profile_fee_table.setItem(row, 6, QTableWidgetItem(r["due_date"]))
 
             badge = StatusBadge.from_status(r["status"])

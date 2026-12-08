@@ -32,6 +32,7 @@ PRINT_DPI = 600
 
 _PHOTO_CACHE = {}
 _LOGO_CACHE = {}
+_ASSET_CACHE = {}
 
 
 @dataclass
@@ -40,6 +41,8 @@ class CardBranding:
     session: str
     logo_path: str = ""
     issue_date: str = ""
+    stamp_path: str = ""
+    signature_path: str = ""
 
     @property
     def initials(self) -> str:
@@ -47,10 +50,12 @@ class CardBranding:
         return "".join(w[0] for w in words[:3]).upper() or "ID"
 
 
-def load_branding() -> CardBranding:
-    """Read the school identity shown on every card."""
+def load_branding(stamp_id: str = "", signature_id: str = "") -> CardBranding:
+    """Read the school identity and official stamp/signature shown on cards."""
     school = db.get_app_data("systemName", "EXCELLENCE SCHOOL SYSTEM") or "EXCELLENCE SCHOOL SYSTEM"
     logo = db.get_app_data("logoPath", "") or ""
+    stamp = db.get_institution_asset("stamp", stamp_id) or {}
+    signature = db.get_institution_asset("signature", signature_id) or {}
     try:
         session = db.get_progression_policy().get("academic_session") or "2025-2026"
     except Exception:
@@ -60,7 +65,30 @@ def load_branding() -> CardBranding:
         session=str(session),
         logo_path=logo,
         issue_date=date.today().strftime("%d %b %Y"),
+        stamp_path=str(stamp.get("path") or ""),
+        signature_path=str(signature.get("path") or ""),
     )
+
+
+def populate_asset_combo(combo, kind: str, preferred_id: str = "") -> None:
+    """Fill a QComboBox with the stamps or signatures configured in IT Settings."""
+    items = db.get_institution_assets(kind)
+    default_item = db.get_default_institution_asset(kind)
+    current = preferred_id if preferred_id is not None else (combo.currentData() or "")
+    combo.blockSignals(True)
+    combo.clear()
+    if not items:
+        combo.addItem(f"No {kind} in IT Settings", "")
+        combo.setToolTip(f"Upload official {kind}s in IT Settings")
+    else:
+        default_name = default_item["name"] if default_item else items[0]["name"]
+        combo.addItem(f"Default ({default_name})", "")
+        for item in items:
+            combo.addItem(item["name"], item["id"])
+        idx = combo.findData(current) if current else 0
+        combo.setCurrentIndex(idx if idx >= 0 else 0)
+        combo.setToolTip(f"Choose any saved {kind} from IT Settings")
+    combo.blockSignals(False)
 
 
 def class_number(class_name) -> int:
@@ -113,6 +141,11 @@ def clear_photo_cache():
     _PHOTO_CACHE.clear()
 
 
+def clear_asset_cache():
+    _ASSET_CACHE.clear()
+    _LOGO_CACHE.clear()
+
+
 def _cover_source(image: QImage, target_aspect: float) -> QRectF:
     w, h = max(1, image.width()), max(1, image.height())
     src_aspect = w / h
@@ -121,6 +154,22 @@ def _cover_source(image: QImage, target_aspect: float) -> QRectF:
         return QRectF((w - new_w) / 2, 0, new_w, h)
     new_h = w / target_aspect
     return QRectF(0, (h - new_h) / 2, w, new_h)
+
+
+def _contain_target(rect: QRectF, image_aspect: float) -> QRectF:
+    """Aspect-fit an image inside rect without cropping (keeps transparent edges)."""
+    if rect.width() / max(1.0, rect.height()) > image_aspect:
+        height = rect.height()
+        width = height * image_aspect
+    else:
+        width = rect.width()
+        height = width / max(0.001, image_aspect)
+    return QRectF(
+        rect.center().x() - width / 2,
+        rect.center().y() - height / 2,
+        width,
+        height,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -309,6 +358,34 @@ def _draw_seal(painter, rect: QRectF, branding: CardBranding, color="#FFFFFF"):
           QFont.Weight.Bold, Qt.AlignmentFlag.AlignCenter, spacing=1.2)
 
 
+def _draw_asset_image(painter, rect: QRectF, path: str, max_side: int = 900) -> bool:
+    """Draw an uploaded PNG/JPG asset aspect-fit inside rect. Returns success."""
+    image = _cached_image(path, _ASSET_CACHE, max_side)
+    if image.isNull():
+        return False
+    target = _contain_target(rect, image.width() / max(1, image.height()))
+    _reset_image_state(painter)
+    painter.save()
+    painter.drawImage(target, image)
+    painter.restore()
+    return True
+
+
+def _draw_official_stamp(painter, rect: QRectF, branding: CardBranding,
+                         color="#FFFFFF"):
+    """Use the uploaded school stamp, falling back to the decorative seal."""
+    if _draw_asset_image(painter, rect, branding.stamp_path):
+        return True
+    _draw_seal(painter, rect, branding, color)
+    return False
+
+
+def _draw_signature(painter, rect: QRectF, branding: CardBranding,
+                    max_side: int = 900) -> bool:
+    """Draw the uploaded authorized signature, if one is configured."""
+    return _draw_asset_image(painter, rect, branding.signature_path, max_side)
+
+
 def _draw_empty(painter, width, height, landscape):
     painter.fillRect(QRectF(0, 0, width, height), QColor("#FFFFFF"))
     cx, cy = width / 2, height / 2
@@ -377,17 +454,27 @@ def _landscape_brand_panel(painter, student, branding):
     painter.setBrush(QColor(255, 255, 255, 12))
     painter.drawEllipse(QPointF(30, 506), 96, 96)
 
-    _draw_logo(painter, QRectF(48, 40, 72, 72), branding, on_dark=True)
-    _draw_fitted(painter, QRectF(22, 124, 206, 66), branding.school_name,
+    _draw_logo(painter, QRectF(89, 42, 72, 72), branding, on_dark=True)
+    _draw_fitted(painter, QRectF(22, 126, 206, 66), branding.school_name,
                  21, 13, "#FFFFFF", QFont.Weight.Bold,
                  Qt.AlignmentFlag.AlignCenter, wrap=True)
-    _text(painter, QRectF(20, 196, 210, 20), "STUDENT IDENTITY CARD", 13.5,
+    _text(painter, QRectF(20, 200, 210, 20), "STUDENT IDENTITY CARD", 13.5,
           "#C7D2FE", QFont.Weight.DemiBold, Qt.AlignmentFlag.AlignCenter, spacing=2.2)
-    _divider(painter, 56, 194, 232, "#FFFFFF", 0.8)
-    _draw_seal(painter, QRectF(78, 318, 94, 94), branding, "#FFFFFF")
-    _text(painter, QRectF(28, 424, 194, 18), "OFFICIAL STUDENT ID", 10.5,
+    _divider(painter, 56, 194, 236, "#FFFFFF", 0.8)
+
+    if not (branding.stamp_path and os.path.isfile(branding.stamp_path)):
+        _draw_seal(painter, QRectF(78, 296, 94, 94), branding, "#FFFFFF")
+    else:
+        badge_rect = QRectF(36, 318, 178, 48)
+        painter.setPen(QPen(QColor(255, 255, 255, 70), 1.2))
+        painter.setBrush(QColor(255, 255, 255, 24))
+        painter.drawRoundedRect(badge_rect, 12, 12)
+        _text(painter, badge_rect, f"CLASS {student.class_name}", 17.5,
+              "#FFFFFF", QFont.Weight.Bold, Qt.AlignmentFlag.AlignCenter, spacing=1.6)
+
+    _text(painter, QRectF(28, 418, 194, 18), "OFFICIAL STUDENT ID", 10.5,
           "#E0E7FF", QFont.Weight.DemiBold, Qt.AlignmentFlag.AlignCenter, spacing=1.4)
-    _text(painter, QRectF(24, 462, 202, 20), f"SESSION {branding.session}", 11.5,
+    _text(painter, QRectF(24, 452, 202, 20), f"SESSION {branding.session}", 11.5,
           "#C7D2FE", QFont.Weight.DemiBold, Qt.AlignmentFlag.AlignCenter, spacing=1.0)
 
 
@@ -406,11 +493,10 @@ def _paint_landscape_front(painter, student, branding):
     _divider(painter, x, right, 68, "#E2E8F0", 1.0)
 
     _draw_photo(painter, QRectF(x, 88, 172, 208), student)
-    _draw_seal(painter, QRectF(316, 316, 90, 90), branding, theme.PRIMARY)
-    _text(painter, QRectF(280, 416, 162, 16), "STUDENT SIGNATURE", 10.0,
+    _draw_official_stamp(painter, QRectF(318, 312, 100, 100), branding, theme.PRIMARY)
+    _text(painter, QRectF(282, 420, 172, 16), "OFFICIAL STAMP", 9.5,
           theme.TEXT_TERTIARY, QFont.Weight.DemiBold, Qt.AlignmentFlag.AlignCenter,
-          spacing=1.0)
-    _divider(painter, 298, 424, 410, "#CBD5E1", 0.8)
+          spacing=1.2)
 
     details_x = 480
     details_w = right - details_x
@@ -463,22 +549,29 @@ def _footer_band(painter, x, y, width, height, line1, line2, branding,
     _divider(painter, x, x + width, y, "#E2E8F0", 1.0)
 
     text_color = theme.TEXT_SECONDARY if not dark_text else theme.TEXT_SECONDARY
-    _elided_text(painter, QRectF(x + 32, y + 10, width * 0.56, 18),
-                 line1, 10.5, text_color, QFont.Weight.DemiBold)
-    _elided_text(painter, QRectF(x + 32, y + 28, width * 0.56, 18),
-                 line2, 10.5, theme.TEXT_TERTIARY)
+    left_w = width - 252 if principal else width * 0.62
+    if show_validity:
+        _text(painter, QRectF(x + 28, y + 8, left_w, 16),
+              f"VALID · SESSION {branding.session}", 9.5, theme.PRIMARY,
+              QFont.Weight.Bold, spacing=0.5)
+        _elided_text(painter, QRectF(x + 28, y + 26, left_w, 17),
+                     line1, 10.0, text_color, QFont.Weight.DemiBold)
+        _elided_text(painter, QRectF(x + 28, y + 43, left_w, 16),
+                     line2, 9.5, theme.TEXT_TERTIARY)
+    else:
+        _elided_text(painter, QRectF(x + 28, y + 14, left_w, 18),
+                     line1, 10.5, text_color, QFont.Weight.DemiBold)
+        _elided_text(painter, QRectF(x + 28, y + 34, left_w, 18),
+                     line2, 10.0, theme.TEXT_TERTIARY)
 
     if principal:
-        line_x2 = x + width - 34
-        line_x1 = line_x2 - 150
-        _divider(painter, line_x1, line_x2, y + 31, "#94A3B8", 0.8)
-        _text(painter, QRectF(line_x1, y + 35, 150, 14), "PRINCIPAL", 9.5,
+        line_x2 = x + width - 28
+        line_x1 = line_x2 - 176
+        _draw_signature(painter, QRectF(line_x1, y + 6, 176, 34), branding)
+        _divider(painter, line_x1, line_x2, y + 43, "#94A3B8", 0.8)
+        _text(painter, QRectF(line_x1, y + 47, 176, 14), "PRINCIPAL", 9.5,
               theme.TEXT_TERTIARY, QFont.Weight.DemiBold, Qt.AlignmentFlag.AlignCenter,
               spacing=1.2)
-    if show_validity:
-        _text(painter, QRectF(x + width - 232, y + 10, 198, 16),
-              f"VALID · SESSION {branding.session}", 9.5, theme.PRIMARY,
-              QFont.Weight.Bold, Qt.AlignmentFlag.AlignRight, spacing=0.4)
     painter.restore()
 
 
@@ -559,16 +652,9 @@ def _paint_landscape_back(painter, student, branding):
                      14.5, theme.TEXT_SECONDARY)
 
     _footer_band(painter, 0, 470, 860, 70,
-                 f"ISSUED {branding.issue_date.upper()}",
+                 f"ISSUED {branding.issue_date.upper()}  ·  RETURN TO THE SCHOOL OFFICE IF FOUND",
                  f"This card is the property of {branding.school_name}.",
-                 branding, principal=False, show_validity=False)
-    _text(painter, QRectF(590, 480, 236, 16),
-          "RETURN TO THE SCHOOL OFFICE IF FOUND", 9.5, theme.PRIMARY,
-          QFont.Weight.Bold, Qt.AlignmentFlag.AlignRight, spacing=0.8)
-    _divider(painter, 626, 806, 510, "#94A3B8", 0.8)
-    _text(painter, QRectF(626, 514, 180, 14), "PRINCIPAL", 9.5,
-          theme.TEXT_TERTIARY, QFont.Weight.DemiBold, Qt.AlignmentFlag.AlignCenter,
-          spacing=1.2)
+                 branding, principal=True, show_validity=False)
 
 
 def _paint_portrait_front(painter, student, branding):
@@ -627,10 +713,11 @@ def _paint_portrait_front(painter, student, branding):
                      theme.TEXT_PRIMARY, QFont.Weight.DemiBold)
 
     _divider(painter, 48, 238, 694, "#94A3B8", 0.8)
+    _draw_signature(painter, QRectF(48, 660, 190, 32), branding)
     _text(painter, QRectF(48, 700, 190, 15), "PRINCIPAL", 9.5,
           theme.TEXT_TERTIARY, QFont.Weight.DemiBold, Qt.AlignmentFlag.AlignCenter,
           spacing=1.2)
-    _draw_seal(painter, QRectF(354, 670, 100, 100), branding, theme.PRIMARY)
+    _draw_official_stamp(painter, QRectF(354, 670, 100, 100), branding, theme.PRIMARY)
 
     painter.setPen(Qt.NoPen)
     painter.setBrush(QColor("#F8FAFC"))

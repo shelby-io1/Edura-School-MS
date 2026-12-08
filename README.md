@@ -112,7 +112,7 @@
 
 ### 9. Finance & Accounts
 * **Class Fee Ledgers**: Track monthly tuition dues, paid vouchers, outstanding balances, and payment methods.
-* **Billing Rates Policy**: Configurable class-wise tuition fee rates.
+* **Bill Design & Printing**: Preview and print one or many issued fee vouchers as side-by-side student and school copies on landscape A4. Fee rates are managed in IT Settings.
 * **Institutional Margin Analysis**: Real-time KPI cards displaying projected monthly inflows vs. faculty payroll liabilities and net operating surplus.
 
 ### 10. Reports Center & Audits
@@ -259,6 +259,6 @@ school.db
 ## License & Support
 
 * **Platform**: Edura — Unified School Management System
-* **Principal Administrator**: Shahid Zahoor Khan
-* **Hotline Support**: `+92 300 555-0199`
+* **Developer**: Shahid Zahoor Khan
+* **Institutional Contact**: Configure school contact details in IT Settings.
 * **License**: Proprietary / Educational Institutional License. All rights reserved.

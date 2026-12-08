@@ -115,36 +115,6 @@ class CopyTimetableDialog(QDialog):
         self.target_date.setDisplayFormat("dd MMM yyyy")
         self.target_date.setFixedWidth(150)
         self.target_date.setMinimumHeight(38)
-        self.target_date.setStyleSheet(f"""
-            QDateEdit {{
-                background-color: {theme.SURFACE};
-                color: {theme.TEXT_PRIMARY};
-                border: 1px solid {theme.BORDER_COLOR};
-                border-radius: 8px;
-                padding: 6px 30px 6px 10px;
-                font-size: 13px;
-            }}
-            QDateEdit:hover {{ border-color: {theme.TEXT_TERTIARY}; }}
-            QDateEdit:focus {{ border: 1.5px solid {theme.PRIMARY}; }}
-            QDateEdit::drop-down {{
-                subcontrol-origin: padding; subcontrol-position: top right;
-                width: 28px; border: none;
-            }}
-            QDateEdit::down-arrow {{
-                image: url("{theme.CHEVRON_DOWN_PATH}"); width: 11px; height: 11px;
-            }}
-            QCalendarWidget QWidget {{ background-color: {theme.SURFACE}; color: {theme.TEXT_PRIMARY}; }}
-            QCalendarWidget QToolButton {{
-                color: {theme.TEXT_PRIMARY}; background-color: {theme.SURFACE};
-                border: none; border-radius: 5px; padding: 5px;
-            }}
-            QCalendarWidget QToolButton:hover {{ background-color: {theme.PRIMARY_LIGHT}; color: {theme.PRIMARY}; }}
-            QCalendarWidget QAbstractItemView {{
-                background-color: {theme.SURFACE}; color: {theme.TEXT_PRIMARY};
-                selection-background-color: {theme.PRIMARY}; selection-color: #FFFFFF;
-                outline: none;
-            }}
-        """)
         self.target_date.setMinimumDate(
             QDate.fromString(db.current_school_week_start(), "yyyy-MM-dd")
         )
@@ -768,25 +738,24 @@ class PeriodSetupDialog(QDialog):
             )
             self.table.setCellWidget(row, 2, theme.create_cell_widget(type_combo))
 
+            time_qss = f"""
+                QTimeEdit {{
+                    border-radius: 6px;
+                    padding: 4px 24px 4px 8px;
+                    font-size: 12px;
+                }}
+                QTimeEdit::up-button, QTimeEdit::down-button {{
+                    width: 20px;
+                }}
+                QTimeEdit::up-button {{ border-top-right-radius: 5px; }}
+                QTimeEdit::down-button {{ border-bottom-right-radius: 5px; }}
+            """
             start_edit = QTimeEdit()
             start_edit.setDisplayFormat("HH:mm")
             start_edit.setTime(time_from_string(period.get("start_time", "08:30")))
             start_edit.setMinimumWidth(96)
             start_edit.setFixedHeight(34)
-            start_edit.setStyleSheet(f"""
-                QTimeEdit {{
-                    background-color: {theme.SURFACE}; color: {theme.TEXT_PRIMARY};
-                    border: 1px solid {theme.BORDER_COLOR}; border-radius: 6px;
-                    padding: 4px 22px 4px 8px; font-size: 12px;
-                }}
-                QTimeEdit:hover {{ border-color: {theme.TEXT_TERTIARY}; }}
-                QTimeEdit:focus {{ border: 1.5px solid {theme.PRIMARY}; }}
-                QTimeEdit::up-button, QTimeEdit::down-button {{
-                    width: 18px; border: none; background: {theme.SURFACE_MUTED};
-                }}
-                QTimeEdit::up-button {{ border-top-right-radius: 5px; }}
-                QTimeEdit::down-button {{ border-bottom-right-radius: 5px; }}
-            """)
+            start_edit.setStyleSheet(time_qss)
             self.table.setCellWidget(row, 3, theme.create_cell_widget(start_edit))
 
             end_edit = QTimeEdit()
@@ -794,20 +763,7 @@ class PeriodSetupDialog(QDialog):
             end_edit.setTime(time_from_string(period.get("end_time", "09:15")))
             end_edit.setMinimumWidth(96)
             end_edit.setFixedHeight(34)
-            end_edit.setStyleSheet(f"""
-                QTimeEdit {{
-                    background-color: {theme.SURFACE}; color: {theme.TEXT_PRIMARY};
-                    border: 1px solid {theme.BORDER_COLOR}; border-radius: 6px;
-                    padding: 4px 22px 4px 8px; font-size: 12px;
-                }}
-                QTimeEdit:hover {{ border-color: {theme.TEXT_TERTIARY}; }}
-                QTimeEdit:focus {{ border: 1.5px solid {theme.PRIMARY}; }}
-                QTimeEdit::up-button, QTimeEdit::down-button {{
-                    width: 18px; border: none; background: {theme.SURFACE_MUTED};
-                }}
-                QTimeEdit::up-button {{ border-top-right-radius: 5px; }}
-                QTimeEdit::down-button {{ border-bottom-right-radius: 5px; }}
-            """)
+            end_edit.setStyleSheet(time_qss)
             self.table.setCellWidget(row, 4, theme.create_cell_widget(end_edit))
 
             remove_btn = theme.create_table_button("\u2715", "danger")

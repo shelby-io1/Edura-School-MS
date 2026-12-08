@@ -2,11 +2,13 @@
 Settings & IT Support Module for School Management System.
 Features unified Save Settings action ensuring changes are only saved and applied on explicit confirmation.
 """
+import os
+import shutil
 from pathlib import Path
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QComboBox,
     QFileDialog, QFormLayout, QScrollArea, QCheckBox, QDoubleSpinBox, QDialog,
-    QSpinBox, QCalendarWidget,
+    QSpinBox, QCalendarWidget, QTextEdit, QFrame, QRadioButton, QButtonGroup,
 )
 from PySide6.QtGui import QPixmap, QColor, QPalette, QTextCharFormat
 from PySide6.QtCore import Qt, Signal, QDate
@@ -17,6 +19,240 @@ import core.theme as theme
 import core.database as db
 from core.widgets import ModernCard, PageHeader, FormSectionHeader
 from modules.logo_crop_dialog import LogoCropDialog
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+ASSET_FOLDERS = {
+    "stamp": PROJECT_ROOT / "assets" / "stamps",
+    "signature": PROJECT_ROOT / "assets" / "signatures",
+}
+IMAGE_FILTER = "Images (*.png *.jpg *.jpeg *.bmp *.webp)"
+SUPPORTED_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
+
+
+class InstitutionAssetEditor(QWidget):
+    """Manage multiple official stamps or signatures and choose the default.
+
+    Images stay pending until Save Settings is clicked; the settings view then
+    copies them into the managed asset folders and stores the library in the DB.
+    """
+
+    def __init__(self, kind: str, title: str, description: str,
+                 thumbnail_size=(56, 56), parent=None):
+        super().__init__(parent)
+        if kind not in ("stamp", "signature"):
+            raise ValueError("kind must be 'stamp' or 'signature'")
+        self.kind = kind
+        self.thumbnail_size = thumbnail_size
+        self._items = []
+        self._default_id = ""
+        self._button_group = None
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(10)
+
+        header = QHBoxLayout()
+        header.setSpacing(10)
+        title_lbl = QLabel(title)
+        title_lbl.setFont(theme.font_bold())
+        title_lbl.setStyleSheet(
+            f"color: {theme.TEXT_PRIMARY}; font-size: 13px; background: transparent;"
+        )
+        header.addWidget(title_lbl)
+        header.addStretch()
+        self.btn_add = theme.create_outline_button(f"+ Add {kind.title()}s")
+        self.btn_add.setFixedHeight(34)
+        self.btn_add.clicked.connect(self.add_files)
+        header.addWidget(self.btn_add)
+        root.addLayout(header)
+
+        description_lbl = QLabel(description)
+        description_lbl.setWordWrap(True)
+        description_lbl.setFont(theme.font_small())
+        description_lbl.setStyleSheet(
+            f"color: {theme.TEXT_SECONDARY}; font-size: 11.5px; background: transparent;"
+        )
+        root.addWidget(description_lbl)
+
+        self.rows_container = QWidget()
+        self.rows_layout = QVBoxLayout(self.rows_container)
+        self.rows_layout.setContentsMargins(0, 0, 0, 0)
+        self.rows_layout.setSpacing(8)
+        root.addWidget(self.rows_container)
+
+        self.status_lbl = QLabel("")
+        self.status_lbl.setWordWrap(True)
+        self.status_lbl.setStyleSheet(
+            f"color: {theme.TEXT_TERTIARY}; font-size: 11px; background: transparent;"
+        )
+        root.addWidget(self.status_lbl)
+        self._rebuild_rows()
+
+    # ------------------------------------------------------------ Public API
+
+    def set_items(self, items, default_id: str = ""):
+        self._items = [
+            {
+                "id": str(item.get("id") or uuid.uuid4().hex),
+                "name": str(item.get("name") or "Untitled"),
+                "path": str(item.get("path") or ""),
+                "source": "",
+            }
+            for item in (items or [])
+            if item.get("path")
+        ]
+        self._default_id = str(default_id or "")
+        if not any(item["id"] == self._default_id for item in self._items):
+            self._default_id = self._items[0]["id"] if self._items else ""
+        self.status_lbl.setText("")
+        self._rebuild_rows()
+
+    def asset_items(self):
+        return list(self._items)
+
+    def default_id(self) -> str:
+        return self._default_id
+
+    def add_files(self):
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, f"Select {self.kind.title()} Image", "", IMAGE_FILTER
+        )
+        if not paths:
+            return
+        added, skipped = 0, 0
+        for path in paths:
+            if QPixmap(path).isNull():
+                skipped += 1
+                continue
+            self._items.append({
+                "id": uuid.uuid4().hex,
+                "name": Path(path).stem.replace("_", " ").strip() or "Untitled",
+                "path": "",
+                "source": path,
+            })
+            added += 1
+        if added and not self._default_id:
+            self._default_id = self._items[0]["id"]
+        self._rebuild_rows()
+        if skipped:
+            self.status_lbl.setText(
+                f"{skipped} file(s) could not be read and were skipped. Use PNG, JPG, BMP, or WEBP."
+            )
+            self.status_lbl.setStyleSheet(
+                f"color: {theme.DANGER}; font-size: 11px; background: transparent;"
+            )
+        elif added:
+            self.status_lbl.setText(
+                f"Added {added} {self.kind}(s). Save Settings to apply."
+            )
+            self.status_lbl.setStyleSheet(
+                f"color: {theme.TEXT_TERTIARY}; font-size: 11px; background: transparent;"
+            )
+
+    # -------------------------------------------------------------- Internal
+
+    def _rebuild_rows(self):
+        while self.rows_layout.count():
+            item = self.rows_layout.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.deleteLater()
+        self._button_group = QButtonGroup(self)
+        self._button_group.setExclusive(True)
+
+        if not self._items:
+            empty = QLabel(
+                f"No {self.kind}s uploaded yet. Add the images the school uses on official documents."
+            )
+            empty.setWordWrap(True)
+            empty.setStyleSheet(
+                f"color: {theme.TEXT_TERTIARY}; font-size: 11.5px; background: transparent; "
+                f"border: 1px dashed {theme.BORDER_COLOR}; border-radius: 8px; padding: 14px;"
+            )
+            self.rows_layout.addWidget(empty)
+            return
+
+        for entry in self._items:
+            self.rows_layout.addWidget(self._build_row(entry))
+
+    def _build_row(self, entry) -> QWidget:
+        row = QFrame()
+        row.setStyleSheet(
+            f"QFrame {{ background-color: {theme.SURFACE_MUTED}; "
+            f"border: 1px solid {theme.BORDER_COLOR}; border-radius: 9px; }}"
+        )
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(10)
+
+        thumb = QLabel()
+        thumb.setFixedSize(*self.thumbnail_size)
+        thumb.setAlignment(Qt.AlignCenter)
+        thumb.setStyleSheet(
+            f"background-color: white; border: 1px solid {theme.BORDER_COLOR}; "
+            f"border-radius: 6px;"
+        )
+        image_path = entry.get("source") or entry.get("path") or ""
+        pixmap = QPixmap(image_path) if image_path else QPixmap()
+        if not pixmap.isNull():
+            thumb.setPixmap(pixmap.scaled(
+                self.thumbnail_size[0] - 6, self.thumbnail_size[1] - 6,
+                Qt.KeepAspectRatio, Qt.SmoothTransformation,
+            ))
+        else:
+            thumb.setText("?")
+            thumb.setStyleSheet(
+                f"color: {theme.DANGER}; background-color: white; "
+                f"border: 1px solid {theme.DANGER}; border-radius: 6px;"
+            )
+        layout.addWidget(thumb)
+
+        name_edit = QLineEdit(entry["name"])
+        name_edit.setPlaceholderText(f"e.g. Principal {self.kind.title()}")
+        name_edit.setFixedHeight(34)
+
+        def update_name(text, asset_id=entry["id"]):
+            for item in self._items:
+                if item["id"] == asset_id:
+                    item["name"] = text
+                    break
+
+        name_edit.textChanged.connect(update_name)
+        layout.addWidget(name_edit, 1)
+
+        radio = QRadioButton("Default")
+        radio.setStyleSheet(f"QRadioButton {{ color: {theme.TEXT_SECONDARY}; font-size: 11.5px; }}")
+        radio.blockSignals(True)
+        radio.setChecked(entry["id"] == self._default_id)
+        radio.blockSignals(False)
+        radio.toggled.connect(
+            lambda checked, asset_id=entry["id"]: self._set_default(asset_id, checked)
+        )
+        self._button_group.addButton(radio)
+        layout.addWidget(radio)
+
+        remove = theme.create_ghost_button("Remove")
+        remove.setFixedHeight(34)
+        remove.clicked.connect(
+            lambda _checked=False, asset_id=entry["id"]: self._remove_item(asset_id)
+        )
+        layout.addWidget(remove)
+        return row
+
+    def _set_default(self, asset_id: str, checked: bool):
+        if checked:
+            self._default_id = asset_id
+
+    def _remove_item(self, asset_id: str):
+        self._items = [item for item in self._items if item["id"] != asset_id]
+        if self._default_id == asset_id:
+            self._default_id = self._items[0]["id"] if self._items else ""
+        self._rebuild_rows()
+        self.status_lbl.setText("Removed. Save Settings to apply the change.")
+        self.status_lbl.setStyleSheet(
+            f"color: {theme.TEXT_TERTIARY}; font-size: 11px; background: transparent;"
+        )
+
 
 
 class OptionalTermDateField(QWidget):
@@ -157,7 +393,7 @@ class SettingsView(QWidget):
 
         header = PageHeader(
             "IT Support & System Configuration",
-            "Master administrator credentials, institutional branding, system currency, and portal identity"
+            "Manage the school profile, academic calendar, finance settings, and administrator access"
         )
         lay.addWidget(header)
 
@@ -168,7 +404,7 @@ class SettingsView(QWidget):
         sec_lay.setSpacing(16)
 
         sec_lay.addWidget(FormSectionHeader(
-            "Administrator Security Credentials", "🔐",
+            "Security & Access", "🔐",
             "Update master administrative username and password for singular authority login"
         ))
 
@@ -202,8 +438,8 @@ class SettingsView(QWidget):
         ident_lay.setSpacing(16)
 
         ident_lay.addWidget(FormSectionHeader(
-            "School Identity & Visual Branding", "🏫",
-            "Portal branding, system currency standard, and institutional emblem logo"
+            "School Profile & Contact Details", "🏫",
+            "School name, contact information, and portal branding"
         ))
 
         form_ident = QFormLayout()
@@ -214,10 +450,26 @@ class SettingsView(QWidget):
         self.school_name_input.setPlaceholderText("e.g. EXCELLENCE SCHOOL SYSTEM")
         form_ident.addRow("School Name*:", self.school_name_input)
 
-        self.currency_combo = QComboBox()
-        self.currency_combo.addItems(["PKR (Rs.)", "USD ($)"])
-        self.currency_combo.setFixedHeight(38)
-        form_ident.addRow("Currency Standard:", self.currency_combo)
+        self.school_principal_input = QLineEdit()
+        self.school_principal_input.setFixedHeight(38)
+        self.school_principal_input.setPlaceholderText("Principal's full name")
+        form_ident.addRow("School Principal:", self.school_principal_input)
+
+        self.school_email_input = QLineEdit()
+        self.school_email_input.setFixedHeight(38)
+        self.school_email_input.setPlaceholderText("e.g. info@school.edu.pk")
+        form_ident.addRow("School Email:", self.school_email_input)
+
+        self.school_phone_input = QLineEdit()
+        self.school_phone_input.setFixedHeight(38)
+        self.school_phone_input.setPlaceholderText("e.g. +92 300 1234567")
+        form_ident.addRow("School Phone:", self.school_phone_input)
+
+        self.school_address_input = QTextEdit()
+        self.school_address_input.setFixedHeight(70)
+        self.school_address_input.setPlaceholderText("Street, city, and postal address")
+        form_ident.addRow("School Address:", self.school_address_input)
+
 
         logo_box = QHBoxLayout()
         logo_box.setSpacing(10)
@@ -242,6 +494,17 @@ class SettingsView(QWidget):
 
         ident_lay.addLayout(form_ident)
         lay.addWidget(ident_card)
+
+        lay.addWidget(FormSectionHeader(
+            "Official Stamps & Signatures", "\U0001f58b\ufe0f",
+            "Upload the school's own stamp and signature images once; official documents fetch the selected defaults automatically"
+        ))
+        self._build_asset_settings(lay)
+
+        lay.addWidget(FormSectionHeader(
+            "Academic Settings", "\U0001f393",
+            "Academic year progression rules, term names, and date ranges"
+        ))
 
         # 3. Academic Progression Policy Card (Approach C)
         policy_card = ModernCard()
@@ -292,6 +555,12 @@ class SettingsView(QWidget):
         # 4. Academic term calendar used by the curriculum tracker.
         self._build_term_settings(lay)
 
+        lay.addWidget(FormSectionHeader(
+            "Finance & Billing", "\U0001f4b3",
+            "Currency, standard fee rates, monthly due date, and payment details"
+        ))
+        self._build_finance_settings(lay)
+
         # 5. Form Action Footer Card (Single Authoritative Save)
         action_card = ModernCard()
         act_lay = QHBoxLayout(action_card)
@@ -324,13 +593,118 @@ class SettingsView(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.addWidget(scroll)
 
+    def _build_asset_settings(self, parent_layout):
+        card = ModernCard()
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(28, 24, 28, 24)
+        card_layout.setSpacing(16)
+
+        self.stamp_editor = InstitutionAssetEditor(
+            "stamp", "School Stamps",
+            "Upload one or more official school stamps. The item marked Default is used "
+            "automatically on ID cards and report cards. Transparent PNG images work best.",
+            thumbnail_size=(58, 58),
+        )
+        card_layout.addWidget(self.stamp_editor)
+
+        divider = QFrame()
+        divider.setFrameShape(QFrame.HLine)
+        divider.setFrameShadow(QFrame.Plain)
+        divider.setStyleSheet(
+            f"background-color: {theme.BORDER_COLOR}; max-height: 1px; border: none;"
+        )
+        card_layout.addWidget(divider)
+
+        self.signature_editor = InstitutionAssetEditor(
+            "signature", "Authorized Signatures",
+            "Upload the signatures authorized to sign school documents (for example the "
+            "Principal). The item marked Default is used automatically wherever a signature is required.",
+            thumbnail_size=(104, 46),
+        )
+        card_layout.addWidget(self.signature_editor)
+
+        hint = QLabel(
+            "Only the default stamp and default signature are applied to documents. "
+            "You can keep several on file and switch the default at any time."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet(
+            f"color: {theme.TEXT_TERTIARY}; font-size: 11px; background: transparent;"
+        )
+        card_layout.addWidget(hint)
+        parent_layout.addWidget(card)
+
+    def _build_finance_settings(self, parent_layout):
+        card = ModernCard()
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(28, 24, 28, 24)
+        card_layout.setSpacing(14)
+        card_layout.addWidget(FormSectionHeader(
+            "Finance Configuration", "\U0001f4b3",
+            "These rates are used when issuing monthly student fee vouchers"
+        ))
+
+        form = QFormLayout()
+        form.setSpacing(12)
+        self.currency_combo = QComboBox()
+        self.currency_combo.addItems(["PKR (Rs.)", "USD ($)"])
+        self.currency_combo.setFixedHeight(38)
+        form.addRow("Currency Standard:", self.currency_combo)
+
+        self.fee_tuition_spin = QDoubleSpinBox()
+        self.fee_tuition_spin.setRange(0, 100000)
+        self.fee_tuition_spin.setFixedHeight(38)
+        form.addRow("Standard Tuition Fee:", self.fee_tuition_spin)
+
+        self.fee_itlab_spin = QDoubleSpinBox()
+        self.fee_itlab_spin.setRange(0, 50000)
+        self.fee_itlab_spin.setFixedHeight(38)
+        form.addRow("IT & Computer Lab Fee:", self.fee_itlab_spin)
+
+        self.fee_sports_spin = QDoubleSpinBox()
+        self.fee_sports_spin.setRange(0, 50000)
+        self.fee_sports_spin.setFixedHeight(38)
+        form.addRow("Sports & Extra-Curricular:", self.fee_sports_spin)
+
+        self.fee_utilities_spin = QDoubleSpinBox()
+        self.fee_utilities_spin.setRange(0, 50000)
+        self.fee_utilities_spin.setFixedHeight(38)
+        form.addRow("Campus Maintenance & Utilities:", self.fee_utilities_spin)
+
+        self.fee_late_spin = QDoubleSpinBox()
+        self.fee_late_spin.setRange(0, 10000)
+        self.fee_late_spin.setFixedHeight(38)
+        form.addRow("Late Fee Fine:", self.fee_late_spin)
+
+        self.fee_due_day_spin = QSpinBox()
+        self.fee_due_day_spin.setRange(1, 28)
+        self.fee_due_day_spin.setFixedHeight(38)
+        form.addRow("Monthly Due Day:", self.fee_due_day_spin)
+
+        self.fee_bank_input = QLineEdit()
+        self.fee_bank_input.setFixedHeight(38)
+        self.fee_bank_input.setPlaceholderText("Bank and account details for fee slips")
+        form.addRow("Bank & Account Information:", self.fee_bank_input)
+        card_layout.addLayout(form)
+        self.currency_combo.currentIndexChanged.connect(self._update_finance_currency_prefixes)
+        self._update_finance_currency_prefixes()
+        parent_layout.addWidget(card)
+
+    def _update_finance_currency_prefixes(self, *_args):
+        prefix = "$ " if "USD" in self.currency_combo.currentText() else "PKR "
+        for spin in (
+            self.fee_tuition_spin, self.fee_itlab_spin, self.fee_sports_spin,
+            self.fee_utilities_spin, self.fee_late_spin,
+        ):
+            spin.setPrefix(prefix)
+
     def _build_term_settings(self, parent_layout):
         card = ModernCard()
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(28, 24, 28, 24)
         card_layout.setSpacing(14)
         card_layout.addWidget(FormSectionHeader(
-            "Academic Terms", "ðŸ“…",
+            "Academic Terms", "\U0001f4c5",
             "Set the terms and dates used to organize the real class syllabi"
         ))
 
@@ -489,16 +863,39 @@ class SettingsView(QWidget):
 
         curr_name = db.get_app_data("systemName", "EXCELLENCE SCHOOL SYSTEM")
         self.school_name_input.setText(curr_name)
+        self.school_principal_input.setText(db.get_app_data("schoolPrincipal", "") or "")
+        self.school_email_input.setText(db.get_app_data("schoolEmail", "") or "")
+        self.school_phone_input.setText(db.get_app_data("schoolPhone", "") or "")
+        self.school_address_input.setPlainText(db.get_app_data("schoolAddress", "") or "")
 
         curr_curr = db.get_app_data("currencyName", "PKR")
         idx = self.currency_combo.findText("PKR (Rs.)" if curr_curr == "PKR" else "USD ($)")
         if idx >= 0:
             self.currency_combo.setCurrentIndex(idx)
 
+        self.fee_tuition_spin.setValue(float(db.get_app_data("fee_tuition", "5000")))
+        self.fee_itlab_spin.setValue(float(db.get_app_data("fee_itlab", "1000")))
+        self.fee_sports_spin.setValue(float(db.get_app_data("fee_sports", "800")))
+        self.fee_utilities_spin.setValue(float(db.get_app_data("fee_utilities", "700")))
+        self.fee_late_spin.setValue(float(db.get_app_data("fee_lateFee", "200")))
+        self.fee_due_day_spin.setValue(int(db.get_app_data("fee_dueDay", "10")))
+        self.fee_bank_input.setText(
+            db.get_app_data("fee_bankDetails", "HBL Campus Account - 0022-4455") or ""
+        )
+
         curr_logo = db.get_app_data("logoPath", "")
         self.logo_path_input.setText(curr_logo or "")
         self.pending_logo_pixmap = None
         self._set_logo_preview(QPixmap(curr_logo) if curr_logo else QPixmap())
+
+        self.stamp_editor.set_items(
+            db.get_institution_assets("stamp"),
+            db.get_app_data("default_stamp_id", "") or "",
+        )
+        self.signature_editor.set_items(
+            db.get_institution_assets("signature"),
+            db.get_app_data("default_signature_id", "") or "",
+        )
 
         policy = db.get_progression_policy()
         self.auto_promo_check.setChecked(bool(policy.get("auto_promotion_enabled", True)))
@@ -552,6 +949,53 @@ class SettingsView(QWidget):
         self.pending_logo_pixmap = None
         return str(target)
 
+    def _persist_asset_library(self, editor: "InstitutionAssetEditor", kind: str):
+        """Copy pending images into assets and persist the library in the DB."""
+        folder = ASSET_FOLDERS[kind]
+        folder.mkdir(parents=True, exist_ok=True)
+        previous_items = db.get_institution_assets(kind)
+        kept_paths = set()
+        stored = []
+
+        for item in editor.asset_items():
+            source = item.get("source") or ""
+            path = item.get("path") or ""
+            if source:
+                source_path = Path(source)
+                if not source_path.is_file():
+                    raise OSError(f"'{source_path.name}' is no longer available. Add the image again.")
+                suffix = source_path.suffix.lower()
+                if suffix not in SUPPORTED_IMAGE_SUFFIXES:
+                    suffix = ".png"
+                target = folder / f"{item['id']}{suffix}"
+                shutil.copyfile(source_path, target)
+                path = str(target)
+                item["source"] = ""
+                item["path"] = path
+            if not path:
+                continue
+            kept_paths.add(os.path.normcase(os.path.abspath(path)))
+            stored.append({
+                "id": item["id"],
+                "name": (item.get("name") or "Untitled").strip() or "Untitled",
+                "path": path,
+            })
+
+        # Remove files that belonged to the previous library but were deleted.
+        managed_root = folder.resolve()
+        for old in previous_items:
+            old_path = str(old.get("path") or "")
+            if not old_path or os.path.normcase(os.path.abspath(old_path)) in kept_paths:
+                continue
+            try:
+                old_file = Path(old_path).resolve()
+                if managed_root in old_file.parents and old_file.is_file():
+                    old_file.unlink()
+            except OSError:
+                pass
+
+        db.save_institution_assets(kind, stored, editor.default_id())
+
     def save_all_settings(self):
         """Only saves and applies changes when explicitly triggered by the user."""
         user = self.admin_user_input.text().strip()
@@ -581,6 +1025,8 @@ class SettingsView(QWidget):
 
         try:
             logo_path = self._persist_pending_logo()
+            self._persist_asset_library(self.stamp_editor, "stamp")
+            self._persist_asset_library(self.signature_editor, "signature")
         except OSError as exc:
             self.status_feedback_lbl.setText(str(exc))
             self.status_feedback_lbl.setStyleSheet(f"color: {theme.DANGER}; font-weight: 700;")
@@ -591,11 +1037,22 @@ class SettingsView(QWidget):
 
         # 2. Save School Identity & Branding
         db.save_app_data("systemName", name)
+        db.save_app_data("schoolPrincipal", self.school_principal_input.text().strip())
+        db.save_app_data("schoolEmail", self.school_email_input.text().strip())
+        db.save_app_data("schoolPhone", self.school_phone_input.text().strip())
+        db.save_app_data("schoolAddress", self.school_address_input.toPlainText().strip())
         db.save_app_data("logoPath", logo_path)
         self.logo_path_input.setText(logo_path)
         self._set_logo_preview(QPixmap(logo_path) if logo_path else QPixmap())
         cur = "PKR" if "PKR" in self.currency_combo.currentText() else "USD"
         db.save_app_data("currencyName", cur)
+        db.save_app_data("fee_tuition", str(self.fee_tuition_spin.value()))
+        db.save_app_data("fee_itlab", str(self.fee_itlab_spin.value()))
+        db.save_app_data("fee_sports", str(self.fee_sports_spin.value()))
+        db.save_app_data("fee_utilities", str(self.fee_utilities_spin.value()))
+        db.save_app_data("fee_lateFee", str(self.fee_late_spin.value()))
+        db.save_app_data("fee_dueDay", str(self.fee_due_day_spin.value()))
+        db.save_app_data("fee_bankDetails", self.fee_bank_input.text().strip())
 
         # 3. Save Academic Progression Policy (Approach C)
         policy = {

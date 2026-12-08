@@ -465,6 +465,16 @@ def get_all_staff() -> List[Staff]:
 
 
 def save_staff(s: Staff) -> None:
+    assigned_class = str(s.assigned_class or "").strip()
+    if assigned_class and str(s.status or "").upper() == "ACTIVE":
+        with get_connection() as conn:
+            conflict = conn.execute(
+                "SELECT staffId FROM staff WHERE TRIM(COALESCE(assignedClass, '')) = ? "
+                "AND UPPER(COALESCE(status, 'ACTIVE')) = 'ACTIVE' AND staffId != ? LIMIT 1",
+                (assigned_class, s.staff_id),
+            ).fetchone()
+        if conflict:
+            raise ValueError(f"Class {assigned_class} already has an active incharge.")
     sql = """
         INSERT OR REPLACE INTO staff 
         (staffId, firstName, middleName, lastName, fatherName, staffType, designation, contact,
@@ -785,6 +795,26 @@ DEFAULT_CLASSES = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 DEFAULT_SUBJECTS = ["English", "Mathematics", "Science", "Urdu", "Computer", "Islamiat"]
 
 
+def get_available_incharge_classes(staff_id: str = "") -> List[str]:
+    """Return classes without an active incharge, while retaining this staff member's class."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT assignedClass FROM staff WHERE UPPER(COALESCE(status, 'ACTIVE')) = 'ACTIVE' "
+            "AND TRIM(COALESCE(assignedClass, '')) != '' AND staffId != ?",
+            (staff_id or "",),
+        ).fetchall()
+    occupied = {str(row["assignedClass"]).strip() for row in rows}
+    own_class = ""
+    if staff_id:
+        with get_connection() as conn:
+            row = conn.execute(
+                "SELECT assignedClass FROM staff WHERE staffId = ?", (staff_id,)
+            ).fetchone()
+        own_class = str(row["assignedClass"] or "").strip() if row else ""
+    return [str(number) for number in range(1, 11)
+            if str(number) not in occupied or str(number) == own_class]
+
+
 def get_teaching_assignments(staff_id: Optional[str] = None) -> List[Tuple[str, str]]:
     """Returns list of (className, subjectName). Defaults to all combinations if none assigned."""
     assignments = []
@@ -804,14 +834,32 @@ def get_teaching_assignments(staff_id: Optional[str] = None) -> List[Tuple[str, 
     return assignments
 
 
-def save_teaching_assignment(staff_id: str, class_name: str, subject_name: str) -> None:
+def save_teaching_assignment(staff_id: str, class_name: str, subject_name: str) -> bool:
     with get_connection() as conn:
         cursor = conn.cursor()
+        owner = cursor.execute(
+            "SELECT staffId FROM teaching_assignments WHERE className = ? AND subjectName = ? "
+            "AND staffId != ? LIMIT 1",
+            (class_name, subject_name, staff_id),
+        ).fetchone()
+        if owner:
+            return False
         cursor.execute(
             "INSERT OR REPLACE INTO teaching_assignments (staffId, className, subjectName) VALUES (?, ?, ?)",
             (staff_id, class_name, subject_name)
         )
         conn.commit()
+        return True
+
+
+def get_assigned_teaching_subjects(class_name: str) -> Dict[str, str]:
+    """Return subjects already assigned for a class, mapped to their staff IDs."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT subjectName, staffId FROM teaching_assignments WHERE className = ? "
+            "ORDER BY subjectName, staffId", (class_name,),
+        ).fetchall()
+    return {str(row["subjectName"]): str(row["staffId"]) for row in rows}
 
 
 def delete_teaching_assignment(staff_id: str, class_name: str, subject_name: str) -> None:
@@ -841,6 +889,99 @@ def save_app_data(key: str, value: str) -> None:
         cursor = conn.cursor()
         cursor.execute("INSERT OR REPLACE INTO application_data VALUES (?, ?)", (key, value))
         conn.commit()
+
+
+# --- OFFICIAL STAMPS & SIGNATURES ---
+# Stores the admin's uploaded stamp/signature library. Each item is
+# {"id": str, "name": str, "path": str}. The default item is used wherever an
+# official stamp or signature is required (ID cards, report cards, etc.).
+
+def _asset_library_key(kind: str) -> str:
+    kind = str(kind or "").strip().lower()
+    if kind not in ("stamp", "signature"):
+        raise ValueError("Asset kind must be 'stamp' or 'signature'.")
+    return f"official_{kind}_library"
+
+
+def _asset_default_key(kind: str) -> str:
+    kind = str(kind or "").strip().lower()
+    if kind not in ("stamp", "signature"):
+        raise ValueError("Asset kind must be 'stamp' or 'signature'.")
+    return f"default_{kind}_id"
+
+
+def get_institution_assets(kind: str) -> List[Dict]:
+    """Return the configured stamp or signature library."""
+    raw = get_app_data(_asset_library_key(kind), "") or ""
+    if not raw:
+        return []
+    try:
+        items = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(items, list):
+        return []
+    cleaned = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        asset_id = str(item.get("id") or "").strip()
+        path = str(item.get("path") or "").strip()
+        if not asset_id or not path:
+            continue
+        cleaned.append({
+            "id": asset_id,
+            "name": str(item.get("name") or "Untitled").strip() or "Untitled",
+            "path": path,
+        })
+    return cleaned
+
+
+def save_institution_assets(kind: str, items: List[Dict], default_id: str = "") -> None:
+    """Persist the stamp/signature library and the chosen default item."""
+    key = _asset_library_key(kind)
+    cleaned = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        asset_id = str(item.get("id") or "").strip()
+        path = str(item.get("path") or "").strip()
+        if not asset_id or not path:
+            continue
+        cleaned.append({
+            "id": asset_id,
+            "name": str(item.get("name") or "Untitled").strip() or "Untitled",
+            "path": path,
+        })
+    default_id = str(default_id or "").strip()
+    if default_id and not any(item["id"] == default_id for item in cleaned):
+        default_id = ""
+    save_app_data(key, json.dumps(cleaned))
+    save_app_data(_asset_default_key(kind), default_id)
+
+
+def get_default_institution_asset(kind: str) -> Optional[Dict]:
+    """Return the default stamp or signature, falling back to the first item."""
+    items = get_institution_assets(kind)
+    if not items:
+        return None
+    default_id = get_app_data(_asset_default_key(kind), "") or ""
+    for item in items:
+        if item["id"] == default_id:
+            return item
+    return items[0]
+
+
+def get_institution_asset(kind: str, asset_id: str = "") -> Optional[Dict]:
+    """Return a specific stamp or signature by ID, or fall back to the default."""
+    wanted = str(asset_id or "").strip()
+    if wanted == "__none__":
+        return None
+    if wanted:
+        for item in get_institution_assets(kind):
+            if item["id"] == wanted:
+                return item
+    return get_default_institution_asset(kind)
 
 
 def get_academic_terms(academic_session: str) -> List[Dict]:
@@ -1586,6 +1727,55 @@ def record_fee_payment(voucher_id: int, amount: float, paid_at: str,
             (int(voucher_id), amount, str(paid_at), method, str(reference).strip()),
         )
         return int(cursor.lastrowid)
+
+
+def record_student_fee_payment_oldest_first(admission_no: str, amount: float,
+                                            paid_at: str, method: str,
+                                            reference: str = "") -> List[Dict]:
+    """Allocate one received student payment to the oldest outstanding vouchers first."""
+    amount = round(float(amount), 2)
+    method = str(method).strip()
+    if amount <= 0:
+        raise ValueError("Payment amount must be greater than zero.")
+    if not method:
+        raise ValueError("Payment method is required.")
+    paid_at = _validate_transaction_date(paid_at)
+    allocations = []
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT v.id, v.monthKey, v.amount, "
+            "COALESCE(SUM(p.amount), 0) AS paid "
+            "FROM fee_vouchers v LEFT JOIN fee_payments p ON p.voucherId = v.id "
+            "WHERE v.admissionNo = ? GROUP BY v.id ORDER BY v.monthKey, v.id",
+            (str(admission_no),),
+        ).fetchall()
+        balances = [
+            (row, round(max(0.0, float(row["amount"]) - float(row["paid"])), 2))
+            for row in rows
+        ]
+        total_due = round(sum(balance for _, balance in balances), 2)
+        if amount > total_due + 0.005:
+            raise ValueError(f"Payment exceeds the student's outstanding balance of {total_due:.2f}.")
+        remaining = amount
+        for row, balance in balances:
+            if remaining <= 0.005:
+                break
+            applied = min(balance, remaining)
+            if applied <= 0:
+                continue
+            cursor = conn.execute(
+                "INSERT INTO fee_payments (voucherId, amount, paidAt, method, reference) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (int(row["id"]), applied, str(paid_at), method, str(reference).strip()),
+            )
+            allocations.append({
+                "payment_id": int(cursor.lastrowid),
+                "voucher_id": int(row["id"]),
+                "month_key": str(row["monthKey"]),
+                "amount": applied,
+            })
+            remaining = round(remaining - applied, 2)
+    return allocations
 
 
 def get_fee_payments(voucher_id: int) -> List[Dict]:

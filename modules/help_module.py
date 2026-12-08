@@ -1,12 +1,14 @@
-"""
-Help & Documentation Module for School Management System.
-Redesigned with ModernCard containers, StatusBadge chips, and documentation layout.
-"""
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QScrollArea
-from PySide6.QtCore import Signal
+"""Help Center with school-specific contact details and developer information."""
+from html import escape
+
+from PySide6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QScrollArea,
+)
+from PySide6.QtCore import Qt, Signal
+
 import core.theme as theme
 import core.database as db
-from core.widgets import ModernCard, StatusBadge, PageHeader
+from core.widgets import ModernCard, PageHeader, StatusBadge
 
 
 class HelpView(QWidget):
@@ -14,7 +16,9 @@ class HelpView(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._contact_values = {}
         self.init_ui()
+        self.refresh_data()
 
     def init_ui(self):
         theme.apply_page_background(self)
@@ -23,105 +27,135 @@ class HelpView(QWidget):
         scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
 
         container = QWidget()
-        lay = QVBoxLayout(container)
-        lay.setContentsMargins(32, 24, 32, 24)
-        lay.setSpacing(20)
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(32, 24, 32, 28)
+        layout.setSpacing(20)
 
-        header = PageHeader(
-            "Help Center & Knowledge Base",
-            "Institutional workflows, operational documentation, system diagnostics, and IT technical assistance"
-        )
-        lay.addWidget(header)
+        layout.addWidget(PageHeader(
+            "Help & Support",
+            "Quick guidance, data backup information, developer details, and school contacts",
+        ))
 
-        # 1. Navigation Guide Card
-        c1 = ModernCard()
-        c1_lay = QVBoxLayout(c1)
-        c1_lay.setContentsMargins(26, 22, 26, 22)
-        c1_lay.setSpacing(10)
-
-        t1_box = QHBoxLayout()
-        c1_title = QLabel("System Architecture & Core Navigation")
-        c1_title.setFont(theme.font_h2())
-        c1_title.setStyleSheet(f"color: {theme.TEXT_PRIMARY}; font-weight: 700;")
-        t1_box.addWidget(c1_title)
-        t1_box.addStretch()
-        t1_box.addWidget(StatusBadge("SUITE GUIDE", "info"))
-        c1_lay.addLayout(t1_box)
-
-        c1_text = QLabel(
-            "• <b>Executive Dashboard:</b> High-level KPI metric cards for students, staff, attendance, and collections.<br>"
-            "• <b>Student Records:</b> Admissions form, class rosters (1-10), bulk fee vouchers, and searchable student archives.<br>"
-            "• <b>Faculty Directory:</b> Staff records, automated AAA111 registration, department filtering, and course allocations.<br>"
-            "• <b>Academics:</b> Period-wise Monday to Friday class timetable schedule matrix.<br>"
-            "• <b>Finance & Payroll:</b> Class fee ledgers, rate configurations, monthly staff payroll, and operating surplus summary.<br>"
-            "• <b>Classroom Suite:</b> Daily attendance registers, continuous quizzes, homework assignments, reminders board, and term report cards."
-        )
-        c1_text.setFont(theme.font_regular())
-        c1_text.setWordWrap(True)
-        c1_lay.addWidget(c1_text)
-        lay.addWidget(c1)
-
-        # 2. Storage & Backups Card
-        c2 = ModernCard()
-        c2_lay = QVBoxLayout(c2)
-        c2_lay.setContentsMargins(26, 22, 26, 22)
-        c2_lay.setSpacing(10)
-
-        t2_box = QHBoxLayout()
-        c2_title = QLabel("Database Engine & Persistence")
-        c2_title.setFont(theme.font_h2())
-        c2_title.setStyleSheet(f"color: {theme.TEXT_PRIMARY}; font-weight: 700;")
-        t2_box.addWidget(c2_title)
-        t2_box.addStretch()
-        t2_box.addWidget(StatusBadge("SQLITE 3", "success"))
-        c2_lay.addLayout(t2_box)
-
-        c2_text = QLabel(
-            "All candidate records, faculty details, marks, and billing logs reside inside <b>school.db</b>. "
-            "Native SQLite transactions ensure zero data loss during power loss or abrupt closures. "
-            "To back up your institution data, simply copy <code>school.db</code> to external storage."
-        )
-        c2_text.setFont(theme.font_regular())
-        c2_text.setWordWrap(True)
-        c2_lay.addWidget(c2_text)
-        lay.addWidget(c2)
-
-        # 3. IT Contact Card
-        c3 = ModernCard()
-        c3_lay = QVBoxLayout(c3)
-        c3_lay.setContentsMargins(26, 22, 26, 22)
-        c3_lay.setSpacing(10)
-
-        t3_box = QHBoxLayout()
-        c3_title = QLabel("Campus Technical Assistance")
-        c3_title.setFont(theme.font_h2())
-        c3_title.setStyleSheet(f"color: {theme.TEXT_PRIMARY}; font-weight: 700;")
-        t3_box.addWidget(c3_title)
-        t3_box.addStretch()
-        t3_box.addWidget(StatusBadge("SUPPORT DESK", "primary"))
-        c3_lay.addLayout(t3_box)
-
-        self.c3_text = QLabel()
-        self.c3_text.setFont(theme.font_regular())
-        self.c3_text.setWordWrap(True)
-        c3_lay.addWidget(self.c3_text)
-        self.refresh_data()
-        lay.addWidget(c3)
-
-        lay.addStretch()
+        cards = QGridLayout()
+        cards.setHorizontalSpacing(18)
+        cards.setVerticalSpacing(18)
+        cards.addWidget(self._guide_card(), 0, 0)
+        cards.addWidget(self._backup_card(), 0, 1)
+        cards.addWidget(self._developer_card(), 1, 0)
+        cards.addWidget(self._campus_contact_card(), 1, 1)
+        cards.setColumnStretch(0, 1)
+        cards.setColumnStretch(1, 1)
+        layout.addLayout(cards)
+        layout.addStretch(1)
 
         scroll.setWidget(container)
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.addWidget(scroll)
 
+    @staticmethod
+    def _card(title, badge, badge_variant):
+        card = ModernCard()
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(24, 22, 24, 24)
+        layout.setSpacing(14)
+        title_row = QHBoxLayout()
+        heading = QLabel(title)
+        heading.setFont(theme.font_h2())
+        heading.setStyleSheet(f"color: {theme.TEXT_PRIMARY}; font-weight: 700;")
+        title_row.addWidget(heading)
+        title_row.addStretch(1)
+        title_row.addWidget(StatusBadge(badge, badge_variant))
+        layout.addLayout(title_row)
+        return card, layout
+
+    @staticmethod
+    def _body(text):
+        label = QLabel(text)
+        label.setFont(theme.font_regular())
+        label.setWordWrap(True)
+        label.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; line-height: 1.5;")
+        return label
+
+    def _guide_card(self):
+        card, layout = self._card("Using Edura", "QUICK GUIDE", "info")
+        layout.addWidget(self._body(
+            "<b>Students:</b> admissions, class rosters, attendance, and ID cards.<br>"
+            "<b>Faculty & Staff:</b> staff records, attendance, course allocation, and payroll.<br>"
+            "<b>Academics:</b> weekly timetable, quizzes, homework, syllabus, and results.<br>"
+            "<b>Finance:</b> fee vouchers and payments, billing policy, payroll, and financial reports.<br>"
+            "<b>System & Settings:</b> school profile, academic terms, finance settings, and help."
+        ))
+        return card
+
+    def _backup_card(self):
+        card, layout = self._card("School Data & Backups", "LOCAL DATABASE", "success")
+        layout.addWidget(self._body(
+            "Edura stores school records in the local <b>school.db</b> SQLite database. "
+            "To create a backup, close Edura first, then copy <b>school.db</b> to a secure "
+            "backup location. To restore, place the backup in the Edura project folder "
+            "while the app is closed. Keep backups private and verify them periodically."
+        ))
+        return card
+
+    def _developer_card(self):
+        card, layout = self._card("Developer Information", "EDURA", "primary")
+        rows = (
+            ("Application", "Edura — Unified School Management System"),
+            ("Developer", "Shahid Zahoor Khan"),
+            ("Phone", "+923008307918"),
+            ("Email", "shahikhan2022@gmail.com"),
+            ("Technology", "Python · PySide6 · Qt · SQLite"),
+        )
+        for label, value in rows:
+            layout.addWidget(self._detail_row(label, value))
+        return card
+
+    def _campus_contact_card(self):
+        card, layout = self._card("Campus Technical Assistance", "SCHOOL CONTACT", "info")
+        for key, label in (
+            ("name", "School"),
+            ("email", "Email"),
+            ("phone", "Phone"),
+            ("address", "Address"),
+        ):
+            row = self._detail_row(label, "Not set in IT Settings")
+            layout.addWidget(row)
+            self._contact_values[key] = row.value_label
+        return card
+
+    @staticmethod
+    def _detail_row(label_text, value_text):
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(14)
+        label = QLabel(label_text)
+        label.setMinimumWidth(100)
+        label.setFont(theme.font_bold())
+        label.setStyleSheet(f"color: {theme.TEXT_SECONDARY};")
+        value = QLabel(value_text)
+        value.setWordWrap(True)
+        value.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
+        value.setStyleSheet(f"color: {theme.TEXT_PRIMARY};")
+        layout.addWidget(label)
+        layout.addWidget(value, 1)
+        row.value_label = value
+        return row
+
+    def set_sub_view(self, _sub_route=""):
+        self.refresh_data()
+
     def refresh_data(self):
-        sch = db.get_app_data("systemName", "EXCELLENCE SCHOOL SYSTEM")
-        if hasattr(self, "c3_text"):
-            self.c3_text.setText(
-                f"<b>Software Platform:</b> Edura — Unified School Management Suite (v2.4 LTS)<br>"
-                f"<b>Institution:</b> {sch}<br>"
-                f"<b>Principal Administrator:</b> Shahid Zahoor Khan<br>"
-                f"<b>Campus IT Hotline:</b> +92 300 555-0199<br>"
-                f"<b>Framework:</b> Python 3.10+ & PySide6 / Qt6 (Enterprise Desktop Edition)"
-            )
+        if not self._contact_values:
+            return
+        values = {
+            "name": db.get_app_data("systemName", "EXCELLENCE SCHOOL SYSTEM"),
+            "email": db.get_app_data("schoolEmail", ""),
+            "phone": db.get_app_data("schoolPhone", ""),
+            "address": db.get_app_data("schoolAddress", ""),
+        }
+        for key, value_label in self._contact_values.items():
+            value = str(values.get(key) or "").strip()
+            display = escape(value).replace("\r\n", "\n").replace("\n", "<br>")
+            value_label.setText(display if value else "Not set in IT Settings")

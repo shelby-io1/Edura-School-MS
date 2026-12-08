@@ -8,6 +8,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtCore import Qt, Signal, QTimer
 import core.theme as theme
 import core.database as db
+from core.currency import currency_code, currency_prefix, format_currency
 from core.models import Staff
 from core.widgets import (
     ModernCard, StatusBadge, PageHeader, ModernSearchBar, PaginationBar,
@@ -149,11 +150,14 @@ class StaffAdmissionForm(QWidget):
         self.class_combo = QComboBox()
         self.class_combo.setFixedHeight(38)
         self.class_combo.addItem("None")
-        self.class_combo.addItems([str(i) for i in range(1, 11)])
-        if self.staff and self.staff.assigned_class:
-            idx = self.class_combo.findText(self.staff.assigned_class)
-            if idx >= 0:
-                self.class_combo.setCurrentIndex(idx)
+        staff_id = self.staff.staff_id if self.staff else ""
+        available_classes = db.get_available_incharge_classes(staff_id)
+        self.class_combo.addItems(available_classes)
+        current_class = str(self.staff.assigned_class or "") if self.staff else ""
+        if current_class and self.class_combo.findText(current_class) < 0:
+            self.class_combo.addItem(current_class)
+        if current_class:
+            self.class_combo.setCurrentText(current_class)
         grid2.addWidget(FormFieldGroup("Assigned Class Incharge", self.class_combo, required=False), 1, 0)
 
         # Monthly Salary
@@ -161,9 +165,9 @@ class StaffAdmissionForm(QWidget):
         self.salary_input.setFixedHeight(38)
         self.salary_input.setRange(0, 1000000)
         self.salary_input.setValue(self.staff.salary if self.staff else 45000.0)
-        self.salary_input.setPrefix("PKR ")
+        self.salary_input.setPrefix(currency_prefix())
         self.salary_input.setSingleStep(1000)
-        grid2.addWidget(FormFieldGroup("Monthly Gross Salary (PKR)", self.salary_input, required=True), 1, 1)
+        grid2.addWidget(FormFieldGroup(f"Monthly Gross Salary ({currency_code()})", self.salary_input, required=True), 1, 1)
 
         # Employment Status
         self.status_combo = QComboBox()
@@ -276,7 +280,11 @@ class StaffAdmissionForm(QWidget):
             join_date=self.date_input.text().strip() or date.today().isoformat(),
             notes=self.notes_input.text().strip()
         )
-        db.save_staff(st)
+        try:
+            db.save_staff(st)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Class Incharge Already Assigned", str(exc))
+            return
 
         msg = f"Staff member {st.get_full_name()} updated successfully." if self.staff else f"Staff member {st.get_full_name()} registered successfully!"
         QMessageBox.information(self, "Success", msg)
@@ -379,7 +387,7 @@ class StaffManagementView(QWidget):
         self.table = QTableWidget(0, 8)
         self.table.setHorizontalHeaderLabels([
             "Staff ID", "Full Name", "Department", "Designation",
-            "Contact", "Assigned Class", "Salary (PKR)", "Actions"
+            "Contact", "Assigned Class", f"Salary ({currency_code()})", "Actions"
         ])
         theme.format_table(self.table, 46)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -423,6 +431,11 @@ class StaffManagementView(QWidget):
     def refresh_data(self):
         if hasattr(self, "_staff_search_timer"):
             self._staff_search_timer.stop()
+        if hasattr(self, "table"):
+            self.table.setHorizontalHeaderLabels([
+                "Staff ID", "Employee Name", "Department", "Contact",
+                "Assigned Class", f"Salary ({currency_code()})", "Actions",
+            ])
         self.all_staff = db.get_all_staff()
         self.filter_staff()
 
@@ -479,7 +492,7 @@ class StaffManagementView(QWidget):
             self.table.setItem(row, 3, QTableWidgetItem(st.designation))
             self.table.setItem(row, 4, QTableWidgetItem(st.contact or "N/A"))
             self.table.setItem(row, 5, QTableWidgetItem(f"Class {st.assigned_class}" if st.assigned_class else "None"))
-            self.table.setItem(row, 6, QTableWidgetItem(f"Rs. {st.salary:,.0f}"))
+            self.table.setItem(row, 6, QTableWidgetItem(format_currency(st.salary)))
 
             btn_edit = theme.create_table_button("Edit", "primary")
             btn_edit.clicked.connect(lambda _, s=st: self.open_edit_staff_dialog(s, return_view="directory"))
@@ -567,7 +580,6 @@ class StaffManagementView(QWidget):
         cls_combo.setFixedHeight(38)
 
         subj_combo = QComboBox()
-        subj_combo.addItems(db.DEFAULT_SUBJECTS)
         subj_combo.setFixedHeight(38)
 
         btn_add = theme.create_primary_button("+ Assign Course")
@@ -603,17 +615,42 @@ class StaffManagementView(QWidget):
                 btn_remove.clicked.connect(lambda _, cl=c, su=s: remove_assignment(cl, su))
                 alloc_table.setCellWidget(row, 2, theme.create_cell_widget(btn_remove))
 
+        def refresh_available_subjects(*_args):
+            class_name = cls_combo.currentText().replace("Class ", "")
+            assigned = db.get_assigned_teaching_subjects(class_name)
+            available = [subject for subject in db.DEFAULT_SUBJECTS if subject not in assigned]
+            subj_combo.clear()
+            if available:
+                subj_combo.addItems(available)
+            else:
+                subj_combo.addItem("No subjects available")
+            subj_combo.setEnabled(bool(available))
+            btn_add.setEnabled(bool(available))
+
         def add_assignment():
+            if not subj_combo.isEnabled():
+                return
             c = cls_combo.currentText().replace("Class ", "")
             s = subj_combo.currentText()
-            db.save_teaching_assignment(st.staff_id, c, s)
+            if not db.save_teaching_assignment(st.staff_id, c, s):
+                owner = db.get_assigned_teaching_subjects(c).get(s, "another teacher")
+                QMessageBox.warning(
+                    self, "Subject Already Assigned",
+                    f"{s} for Class {c} is already assigned to staff member {owner}.",
+                )
+                refresh_available_subjects()
+                return
             reload_assignments()
+            refresh_available_subjects()
 
         def remove_assignment(cl, su):
             db.delete_teaching_assignment(st.staff_id, cl, su)
             reload_assignments()
+            refresh_available_subjects()
 
         btn_add.clicked.connect(add_assignment)
+        cls_combo.currentIndexChanged.connect(refresh_available_subjects)
+        refresh_available_subjects()
         reload_assignments()
         self.stack.setCurrentIndex(2)
 
@@ -847,8 +884,8 @@ class StaffManagementView(QWidget):
 
         m_row = QHBoxLayout()
         m_row.setSpacing(14)
-        self.metric_pay_salary = MetricCard("Monthly Base Salary", "Rs. 0", "💰", theme.PRIMARY, theme.PRIMARY_LIGHT)
-        self.metric_pay_annual = MetricCard("Annual Base Compensation", "Rs. 0", "💼", theme.INFO, theme.INFO_LIGHT)
+        self.metric_pay_salary = MetricCard("Monthly Base Salary", format_currency(0), "💰", theme.PRIMARY, theme.PRIMARY_LIGHT)
+        self.metric_pay_annual = MetricCard("Annual Base Compensation", format_currency(0), "💼", theme.INFO, theme.INFO_LIGHT)
         self.metric_pay_status = MetricCard("Recent Payroll Status", "Disbursed", "✅", theme.SECONDARY, theme.SECONDARY_LIGHT)
         m_row.addWidget(self.metric_pay_salary)
         m_row.addWidget(self.metric_pay_annual)
@@ -867,7 +904,7 @@ class StaffManagementView(QWidget):
 
         self.profile_payroll_table = QTableWidget(0, 6)
         self.profile_payroll_table.setHorizontalHeaderLabels([
-            "Payroll Month", "Base Salary (PKR)", "Allowances", "Net Disbursed", "Payment Status", "Disbursement Date"
+            "Payroll Month", f"Base Salary ({currency_code()})", "Allowances", "Net Disbursed", "Payment Status", "Disbursement Date"
         ])
         theme.format_table(self.profile_payroll_table, 42)
         self.profile_payroll_table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -1084,7 +1121,7 @@ class StaffManagementView(QWidget):
         g4.addWidget(self._make_info_widget("Department Division", st.staff_type), 0, 0)
         g4.addWidget(self._make_info_widget("Official Designation", st.designation), 0, 1)
         g4.addWidget(self._make_info_widget("Assigned Class Incharge", f"Class {st.assigned_class}" if st.assigned_class else "None"), 1, 0)
-        g4.addWidget(self._make_info_widget("Base Remuneration (Monthly)", f"Rs. {st.salary:,.0f}"), 1, 1)
+        g4.addWidget(self._make_info_widget("Base Remuneration (Monthly)", format_currency(st.salary)), 1, 1)
         c4_lay.addLayout(g4)
         self.dossier_content_layout.addWidget(card4)
 
@@ -1112,18 +1149,23 @@ class StaffManagementView(QWidget):
             self.lbl_alloc_empty.show()
 
     def populate_staff_payroll(self, st: Staff):
+        self.profile_payroll_table.setHorizontalHeaderLabels([
+            "Payroll Month", f"Base Salary ({currency_code()})",
+            f"Allowances ({currency_code()})", f"Net Disbursed ({currency_code()})",
+            "Payment Status", "Disbursement Date",
+        ])
         payroll = db.get_staff_payroll_history(st.staff_id, st.salary)
-        self.metric_pay_salary.set_value(f"Rs. {st.salary:,.0f}")
-        self.metric_pay_annual.set_value(f"Rs. {st.salary * 12:,.0f}")
+        self.metric_pay_salary.set_value(format_currency(st.salary))
+        self.metric_pay_annual.set_value(format_currency(st.salary * 12))
         recent_status = payroll[0]["status"] if payroll else "Disbursed"
         self.metric_pay_status.set_value(recent_status)
 
         self.profile_payroll_table.setRowCount(len(payroll))
         for row, p in enumerate(payroll):
             self.profile_payroll_table.setItem(row, 0, QTableWidgetItem(p["month_label"]))
-            self.profile_payroll_table.setItem(row, 1, QTableWidgetItem(f"Rs. {p['salary']:,.0f}"))
-            self.profile_payroll_table.setItem(row, 2, QTableWidgetItem(f"Rs. {p['allowances']:,.0f}"))
-            self.profile_payroll_table.setItem(row, 3, QTableWidgetItem(f"Rs. {p['net_payable']:,.0f}"))
+            self.profile_payroll_table.setItem(row, 1, QTableWidgetItem(format_currency(p["salary"])))
+            self.profile_payroll_table.setItem(row, 2, QTableWidgetItem(format_currency(p["allowances"])))
+            self.profile_payroll_table.setItem(row, 3, QTableWidgetItem(format_currency(p["net_payable"])))
 
             badge = StatusBadge.from_status(p["status"])
             self.profile_payroll_table.setCellWidget(row, 4, theme.create_cell_widget(badge))

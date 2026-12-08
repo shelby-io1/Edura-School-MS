@@ -20,8 +20,9 @@ import core.theme as theme
 from core.models import Staff
 from modules.id_card_render import (
     BASE_DIR, CardBranding, PRINT_DPI, _cached_image, _cover_source,
-    _draw_fitted, _draw_logo, _draw_seal, _divider, _elided_text,
-    _grid_rects, _pill, _reset_image_state, _text, card_size,
+    _draw_fitted, _draw_logo, _draw_official_stamp, _draw_signature,
+    _divider, _elided_text, _grid_rects, _pill, _reset_image_state, _text,
+    card_size,
 )
 
 STAFF_PHOTO_DIR = os.path.join(BASE_DIR, "assets", "staff_photos")
@@ -243,10 +244,11 @@ def _paint_staff_front(painter, staff: Staff, branding: CardBranding,
                      theme.TEXT_PRIMARY, QFont.Weight.DemiBold)
 
     _divider(painter, 48, 238, 694, "#94A3B8", 0.8)
+    _draw_signature(painter, QRectF(48, 660, 190, 32), branding)
     _text(painter, QRectF(48, 700, 190, 15), "AUTHORIZED SIGNATURE", 9.5,
           theme.TEXT_TERTIARY, QFont.Weight.DemiBold, Qt.AlignmentFlag.AlignCenter,
           spacing=1.2)
-    _draw_seal(painter, QRectF(354, 670, 100, 100), branding, palette.mid)
+    _draw_official_stamp(painter, QRectF(354, 670, 100, 100), branding, palette.mid)
 
     painter.setPen(Qt.NoPen)
     painter.setBrush(QColor("#F8FAFC"))

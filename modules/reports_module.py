@@ -8,6 +8,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtCore import Qt, Signal
 import core.theme as theme
 import core.database as db
+from core.currency import currency_code, format_currency
 from core.widgets import ModernCard, StatusBadge, PageHeader, MetricCard, PaginationBar
 
 
@@ -231,7 +232,7 @@ class ReportsView(QWidget):
         c_lay.setContentsMargins(18, 18, 18, 18)
 
         self.staff_audit_table = QTableWidget(0, 5)
-        self.staff_audit_table.setHorizontalHeaderLabels(["Staff ID", "Employee Full Name", "Department", "Designation", "Monthly Salary (PKR)"])
+        self.staff_audit_table.setHorizontalHeaderLabels(["Staff ID", "Employee Full Name", "Department", "Designation", f"Monthly Salary ({currency_code()})"])
         theme.format_table(self.staff_audit_table, 44)
         self.staff_audit_table.setEditTriggers(QTableWidget.NoEditTriggers)
         st_hdr = self.staff_audit_table.horizontalHeader()
@@ -254,6 +255,10 @@ class ReportsView(QWidget):
         return widget
 
     def show_staff_report(self):
+        self.staff_audit_table.setHorizontalHeaderLabels([
+            "Staff ID", "Employee Full Name", "Department", "Designation",
+            f"Monthly Salary ({currency_code()})",
+        ])
         self.staff_audit_records = db.get_all_staff()
         self.staff_audit_pager.reset()
         self._render_staff_audit_page()
@@ -276,7 +281,7 @@ class ReportsView(QWidget):
             self.staff_audit_table.setCellWidget(row, 2, theme.create_cell_widget(badge))
 
             self.staff_audit_table.setItem(row, 3, QTableWidgetItem(st.designation))
-            self.staff_audit_table.setItem(row, 4, QTableWidgetItem(f"Rs. {st.salary:,.0f}"))
+            self.staff_audit_table.setItem(row, 4, QTableWidgetItem(format_currency(st.salary)))
         self.staff_audit_table.setUpdatesEnabled(True)
 
     # -------------------------------------------------------------
@@ -386,9 +391,9 @@ class ReportsView(QWidget):
         # Metrics Row
         m_row = QHBoxLayout()
         m_row.setSpacing(16)
-        self.m_revenue = MetricCard("Fees Collected", "Rs. 0", "Fee", theme.PRIMARY, theme.PRIMARY_LIGHT)
-        self.m_payroll = MetricCard("Payroll Disbursed", "Rs. 0", "Pay", theme.DANGER, theme.DANGER_LIGHT)
-        self.m_margin = MetricCard("Net Cashflow", "Rs. 0", "Net", theme.SECONDARY_DARK, theme.SECONDARY_LIGHT)
+        self.m_revenue = MetricCard("Fees Collected", format_currency(0), "Fee", theme.PRIMARY, theme.PRIMARY_LIGHT)
+        self.m_payroll = MetricCard("Payroll Disbursed", format_currency(0), "Pay", theme.DANGER, theme.DANGER_LIGHT)
+        self.m_margin = MetricCard("Net Cashflow", format_currency(0), "Net", theme.SECONDARY_DARK, theme.SECONDARY_LIGHT)
         m_row.addWidget(self.m_revenue)
         m_row.addWidget(self.m_payroll)
         m_row.addWidget(self.m_margin)
@@ -411,19 +416,19 @@ class ReportsView(QWidget):
         month_label = date.today().strftime("%B %Y")
         summary = db.get_finance_month_summary(month_key)
 
-        self.m_revenue.set_value(f"Rs. {summary['collected']:,.2f}")
+        self.m_revenue.set_value(format_currency(summary["collected"], 2))
 
-        self.m_payroll.set_value(f"Rs. {summary['payroll_paid']:,.2f}")
+        self.m_payroll.set_value(format_currency(summary["payroll_paid"], 2))
 
-        self.m_margin.set_value(f"Rs. {summary['net_cashflow']:,.2f}")
+        self.m_margin.set_value(format_currency(summary["net_cashflow"], 2))
 
         self.fin_detail_lbl.setText(
             f"<b>Recorded transaction summary for {month_label}:</b><br><br>"
-            f"- Issued fee vouchers: <b>Rs. {summary['billed']:,.2f}</b><br>"
-            f"- Fee payments received: <b>Rs. {summary['collected']:,.2f}</b><br>"
-            f"- Outstanding voucher balance: <b>Rs. {summary['outstanding']:,.2f}</b><br>"
-            f"- Payroll disbursements: <b>Rs. {summary['payroll_paid']:,.2f}</b><br><hr style='border: 0.5px solid #E2E8F0;'>"
-            f"- Net recorded cashflow: <b style='color:#10B981; font-size:14px;'>Rs. {summary['net_cashflow']:,.2f}</b>"
+            f"- Issued fee vouchers: <b>{format_currency(summary['billed'], 2)}</b><br>"
+            f"- Fee payments received: <b>{format_currency(summary['collected'], 2)}</b><br>"
+            f"- Outstanding voucher balance: <b>{format_currency(summary['outstanding'], 2)}</b><br>"
+            f"- Payroll disbursements: <b>{format_currency(summary['payroll_paid'], 2)}</b><br><hr style='border: 0.5px solid #E2E8F0;'>"
+            f"- Net recorded cashflow: <b style='color:#10B981; font-size:14px;'>{format_currency(summary['net_cashflow'], 2)}</b>"
         )
 
         self.stack.setCurrentIndex(4)

@@ -2,14 +2,17 @@
 Theme and styling definitions for the School Management System using PySide6.
 Modern Slate & Indigo Enterprise Design System.
 """
+import base64
 import os
 import re
 from PySide6.QtWidgets import QPushButton, QComboBox, QTableWidget, QWidget, QHBoxLayout, QGraphicsDropShadowEffect
-from PySide6.QtGui import QFont, QColor, QCursor, QPalette, QPixmap, QPainter, QPainterPath
-from PySide6.QtCore import Qt, QPoint, QRectF
+from PySide6.QtGui import QFont, QColor, QCursor, QPalette, QPixmap, QPainter, QPainterPath, QImage
+from PySide6.QtCore import Qt, QPoint, QRectF, QBuffer, QIODevice
 
 # Icon Assets
 CHEVRON_DOWN_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "assets", "chevron_down.svg")).replace("\\", "/")
+CHEVRON_UP_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "assets", "chevron_up.svg")).replace("\\", "/")
+CHECK_ICON_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "assets", "check.svg")).replace("\\", "/")
 
 
 # Color Palette: Slate & Indigo Enterprise System
@@ -145,6 +148,8 @@ QLineEdit {{
     padding: 8px 12px;
     font-size: 13px;
     color: {TEXT_PRIMARY};
+    selection-background-color: {PRIMARY_LIGHT};
+    selection-color: {PRIMARY_DARK};
 }}
 QLineEdit:hover {{
     border-color: {TEXT_TERTIARY};
@@ -153,20 +158,26 @@ QLineEdit:focus {{
     border: 1.5px solid {PRIMARY};
     background-color: {SURFACE};
 }}
+QLineEdit:disabled {{
+    background-color: {SURFACE_MUTED};
+    color: {TEXT_TERTIARY};
+}}
 
 /* Text Areas */
-QTextEdit {{
+QTextEdit, QPlainTextEdit {{
     background-color: {SURFACE};
     border: 1px solid {BORDER_COLOR};
     border-radius: 8px;
     padding: 8px 12px;
     font-size: 13px;
     color: {TEXT_PRIMARY};
+    selection-background-color: {PRIMARY_LIGHT};
+    selection-color: {PRIMARY_DARK};
 }}
-QTextEdit:hover {{
+QTextEdit:hover, QPlainTextEdit:hover {{
     border-color: {TEXT_TERTIARY};
 }}
-QTextEdit:focus {{
+QTextEdit:focus, QPlainTextEdit:focus {{
     border: 1.5px solid {PRIMARY};
 }}
 
@@ -185,11 +196,16 @@ QComboBox:hover {{
 QComboBox:focus {{
     border: 1.5px solid {PRIMARY};
 }}
+QComboBox:disabled {{
+    background-color: {SURFACE_MUTED};
+    color: {TEXT_TERTIARY};
+}}
 QComboBox::drop-down {{
     subcontrol-origin: padding;
     subcontrol-position: top right;
     width: 28px;
     border-left: none;
+    background: transparent;
 }}
 QComboBox::down-arrow {{
     image: url("{CHEVRON_DOWN_PATH}");
@@ -198,12 +214,243 @@ QComboBox::down-arrow {{
 }}
 QComboBox QAbstractItemView {{
     background-color: {SURFACE};
+    color: {TEXT_PRIMARY};
     border: 1px solid {BORDER_COLOR};
     border-radius: 8px;
     selection-background-color: {PRIMARY_LIGHT};
     selection-color: {PRIMARY_DARK};
     padding: 4px;
     outline: none;
+}}
+QComboBox QAbstractItemView::item {{
+    padding: 6px 8px;
+    min-height: 22px;
+}}
+
+/* Spin Boxes, Date & Time Editors */
+QSpinBox, QDoubleSpinBox, QDateEdit, QTimeEdit, QDateTimeEdit {{
+    background-color: {SURFACE};
+    border: 1px solid {BORDER_COLOR};
+    border-radius: 8px;
+    font-size: 13px;
+    color: {TEXT_PRIMARY};
+    selection-background-color: {PRIMARY_LIGHT};
+    selection-color: {PRIMARY_DARK};
+}}
+QSpinBox, QDoubleSpinBox, QTimeEdit {{
+    padding: 6px 28px 6px 12px;
+}}
+QDateEdit, QDateTimeEdit {{
+    padding: 6px 30px 6px 12px;
+}}
+QSpinBox:hover, QDoubleSpinBox:hover, QDateEdit:hover, QTimeEdit:hover, QDateTimeEdit:hover {{
+    border-color: {TEXT_TERTIARY};
+}}
+QSpinBox:focus, QDoubleSpinBox:focus, QDateEdit:focus, QTimeEdit:focus, QDateTimeEdit:focus {{
+    border: 1.5px solid {PRIMARY};
+    background-color: {SURFACE};
+}}
+QSpinBox:disabled, QDoubleSpinBox:disabled, QDateEdit:disabled, QTimeEdit:disabled, QDateTimeEdit:disabled {{
+    background-color: {SURFACE_MUTED};
+    color: {TEXT_TERTIARY};
+    border-color: {BORDER_COLOR};
+}}
+QDateEdit::drop-down, QDateTimeEdit::drop-down {{
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 28px;
+    border-left: none;
+    background: transparent;
+}}
+QDateEdit::down-arrow, QDateTimeEdit::down-arrow {{
+    image: url("{CHEVRON_DOWN_PATH}");
+    width: 11px;
+    height: 11px;
+}}
+QSpinBox::up-button, QDoubleSpinBox::up-button, QTimeEdit::up-button, QDateTimeEdit::up-button {{
+    subcontrol-origin: border;
+    subcontrol-position: top right;
+    width: 24px;
+    margin: 1px 1px 0px 0px;
+    background-color: {SURFACE};
+    border: none;
+    border-left: 1px solid {BORDER_COLOR};
+    border-bottom: 1px solid {BORDER_COLOR};
+    border-top-right-radius: 7px;
+}}
+QSpinBox::down-button, QDoubleSpinBox::down-button, QTimeEdit::down-button, QDateTimeEdit::down-button {{
+    subcontrol-origin: border;
+    subcontrol-position: bottom right;
+    width: 24px;
+    margin: 0px 1px 1px 0px;
+    background-color: {SURFACE};
+    border: none;
+    border-left: 1px solid {BORDER_COLOR};
+    border-bottom-right-radius: 7px;
+}}
+QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover, QTimeEdit::up-button:hover,
+QDateTimeEdit::up-button:hover, QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover,
+QTimeEdit::down-button:hover, QDateTimeEdit::down-button:hover {{
+    background-color: {SURFACE_MUTED};
+}}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow, QTimeEdit::up-arrow, QDateTimeEdit::up-arrow {{
+    image: url("{CHEVRON_UP_PATH}");
+    width: 8px;
+    height: 8px;
+}}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow, QTimeEdit::down-arrow, QDateTimeEdit::down-arrow {{
+    image: url("{CHEVRON_DOWN_PATH}");
+    width: 8px;
+    height: 8px;
+}}
+
+/* Calendar Popup */
+QCalendarWidget {{
+    background-color: {SURFACE};
+    border: 1px solid {BORDER_COLOR};
+    border-radius: 10px;
+}}
+QCalendarWidget QWidget {{
+    background-color: {SURFACE};
+    alternate-background-color: {BACKGROUND};
+    color: {TEXT_PRIMARY};
+}}
+QCalendarWidget QWidget#qt_calendar_navigationbar {{
+    background-color: {SURFACE};
+    border-bottom: 1px solid {BORDER_COLOR};
+    padding: 4px;
+}}
+QCalendarWidget QToolButton {{
+    background-color: transparent;
+    color: {TEXT_PRIMARY};
+    border: none;
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-weight: 600;
+}}
+QCalendarWidget QToolButton:hover {{
+    background-color: {PRIMARY_LIGHT};
+    color: {PRIMARY_DARK};
+}}
+QCalendarWidget QToolButton:pressed {{
+    background-color: {PRIMARY_LIGHT};
+}}
+QCalendarWidget QToolButton::menu-indicator {{
+    image: none;
+}}
+QCalendarWidget QSpinBox {{
+    background-color: {SURFACE};
+    border: 1px solid {BORDER_COLOR};
+    border-radius: 6px;
+    padding: 2px 22px 2px 6px;
+}}
+QCalendarWidget QMenu {{
+    background-color: {SURFACE};
+    color: {TEXT_PRIMARY};
+    border: 1px solid {BORDER_COLOR};
+    border-radius: 8px;
+    padding: 4px;
+}}
+QCalendarWidget QMenu::item {{
+    padding: 6px 14px;
+    border-radius: 5px;
+}}
+QCalendarWidget QMenu::item:selected {{
+    background-color: {PRIMARY_LIGHT};
+    color: {PRIMARY_DARK};
+}}
+QCalendarWidget QAbstractItemView {{
+    background-color: {SURFACE};
+    color: {TEXT_PRIMARY};
+    selection-background-color: {PRIMARY};
+    selection-color: #FFFFFF;
+    outline: none;
+}}
+QCalendarWidget QAbstractItemView:enabled {{
+    color: {TEXT_PRIMARY};
+    background-color: {SURFACE};
+    selection-background-color: {PRIMARY};
+    selection-color: #FFFFFF;
+}}
+QCalendarWidget QAbstractItemView:disabled {{
+    color: {TEXT_TERTIARY};
+}}
+QCalendarWidget QTableView::item:selected {{
+    background-color: {PRIMARY};
+    color: #FFFFFF;
+    border-radius: 6px;
+    font-weight: 700;
+}}
+QCalendarWidget QTableView::item:hover {{
+    background-color: {PRIMARY_LIGHT};
+    color: {PRIMARY_DARK};
+    border-radius: 6px;
+}}
+
+/* CheckBoxes, RadioButtons, Menus & Tooltips */
+QCheckBox, QRadioButton {{
+    color: {TEXT_PRIMARY};
+    spacing: 8px;
+    background: transparent;
+}}
+QCheckBox::indicator {{
+    width: 17px;
+    height: 17px;
+    border: 1.5px solid {TEXT_TERTIARY};
+    border-radius: 4px;
+    background-color: {SURFACE};
+}}
+QCheckBox::indicator:hover {{
+    border-color: {PRIMARY};
+}}
+QCheckBox::indicator:checked {{
+    background-color: {PRIMARY};
+    border-color: {PRIMARY};
+    image: url("{CHECK_ICON_PATH}");
+}}
+QCheckBox::indicator:disabled {{
+    background-color: {SURFACE_MUTED};
+    border-color: {BORDER_COLOR};
+}}
+QRadioButton::indicator {{
+    width: 14px;
+    height: 14px;
+    border: 2px solid {TEXT_TERTIARY};
+    border-radius: 9px;
+    background-color: {SURFACE};
+}}
+QRadioButton::indicator:hover {{
+    border-color: {PRIMARY};
+}}
+QRadioButton::indicator:checked {{
+    width: 8px;
+    height: 8px;
+    border: 5px solid {PRIMARY};
+    border-radius: 9px;
+    background-color: {SURFACE};
+}}
+QMenu {{
+    background-color: {SURFACE};
+    color: {TEXT_PRIMARY};
+    border: 1px solid {BORDER_COLOR};
+    border-radius: 8px;
+    padding: 4px;
+}}
+QMenu::item {{
+    padding: 6px 14px;
+    border-radius: 5px;
+}}
+QMenu::item:selected {{
+    background-color: {PRIMARY_LIGHT};
+    color: {PRIMARY_DARK};
+}}
+QToolTip {{
+    background-color: {TEXT_PRIMARY};
+    color: #FFFFFF;
+    border: none;
+    border-radius: 6px;
+    padding: 5px 9px;
+    font-size: 11.5px;
 }}
 
 /* Tab Widget */
@@ -278,22 +525,55 @@ def apply_page_background(widget: QWidget, color: str = BACKGROUND) -> None:
 def create_light_palette() -> QPalette:
     """Return a fixed light palette independent of the operating system theme."""
     palette = QPalette()
-    palette.setColor(QPalette.Window, QColor(BACKGROUND))
-    palette.setColor(QPalette.WindowText, QColor(TEXT_PRIMARY))
-    palette.setColor(QPalette.Base, QColor(SURFACE))
-    palette.setColor(QPalette.AlternateBase, QColor(SURFACE_MUTED))
-    palette.setColor(QPalette.Text, QColor(TEXT_PRIMARY))
-    palette.setColor(QPalette.Button, QColor(SURFACE))
-    palette.setColor(QPalette.ButtonText, QColor(TEXT_PRIMARY))
-    palette.setColor(QPalette.BrightText, QColor("#FFFFFF"))
-    palette.setColor(QPalette.Highlight, QColor(PRIMARY))
-    palette.setColor(QPalette.HighlightedText, QColor("#FFFFFF"))
-    palette.setColor(QPalette.ToolTipBase, QColor(SURFACE))
-    palette.setColor(QPalette.ToolTipText, QColor(TEXT_PRIMARY))
-    palette.setColor(QPalette.PlaceholderText, QColor(TEXT_TERTIARY))
+    for group in (QPalette.Active, QPalette.Inactive):
+        palette.setColor(group, QPalette.Window, QColor(BACKGROUND))
+        palette.setColor(group, QPalette.WindowText, QColor(TEXT_PRIMARY))
+        palette.setColor(group, QPalette.Base, QColor(SURFACE))
+        palette.setColor(group, QPalette.AlternateBase, QColor(SURFACE_MUTED))
+        palette.setColor(group, QPalette.Text, QColor(TEXT_PRIMARY))
+        palette.setColor(group, QPalette.Button, QColor(SURFACE))
+        palette.setColor(group, QPalette.ButtonText, QColor(TEXT_PRIMARY))
+        palette.setColor(group, QPalette.BrightText, QColor("#FFFFFF"))
+        palette.setColor(group, QPalette.Highlight, QColor(PRIMARY))
+        palette.setColor(group, QPalette.HighlightedText, QColor("#FFFFFF"))
+        palette.setColor(group, QPalette.ToolTipBase, QColor(SURFACE))
+        palette.setColor(group, QPalette.ToolTipText, QColor(TEXT_PRIMARY))
+        palette.setColor(group, QPalette.PlaceholderText, QColor(TEXT_TERTIARY))
+    palette.setColor(QPalette.Disabled, QPalette.Base, QColor(SURFACE_MUTED))
+    palette.setColor(QPalette.Disabled, QPalette.Button, QColor(SURFACE_MUTED))
     palette.setColor(QPalette.Disabled, QPalette.Text, QColor(TEXT_TERTIARY))
     palette.setColor(QPalette.Disabled, QPalette.ButtonText, QColor(TEXT_TERTIARY))
     return palette
+
+
+def apply_light_theme(app) -> None:
+    """Force light color scheme, light palette, and GLOBAL_QSS on the QApplication."""
+    hints = app.styleHints() if hasattr(app, "styleHints") else None
+    if hints is not None and hasattr(hints, "setColorScheme") and hasattr(Qt, "ColorScheme"):
+        hints.setColorScheme(Qt.ColorScheme.Light)
+    app.setPalette(create_light_palette())
+    app.setStyleSheet(GLOBAL_QSS)
+
+
+def image_to_data_uri(path: str, max_width: int = 320, max_height: int = 140) -> str:
+    """Load an image file, scale within bounds, and encode as a PNG data URI."""
+    if not path or not os.path.isfile(path):
+        return ""
+    image = QImage(path)
+    if image.isNull():
+        return ""
+    if image.width() > max_width or image.height() > max_height:
+        image = image.scaled(
+            max_width, max_height, Qt.KeepAspectRatio, Qt.SmoothTransformation
+        )
+    buf = QBuffer()
+    buf.open(QIODevice.OpenModeFlag.WriteOnly)
+    ok = image.save(buf, "PNG")
+    buf.close()
+    if not ok:
+        return ""
+    encoded = base64.b64encode(bytes(buf.data())).decode("ascii")
+    return f"data:image/png;base64,{encoded}"
 
 
 def circular_pixmap(source: QPixmap, size: int) -> QPixmap:

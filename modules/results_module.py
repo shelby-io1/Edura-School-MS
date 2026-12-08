@@ -7,10 +7,12 @@ Features:
 - Comprehensive subject-by-subject Official Report Card transcripts.
 - Institutional Progression Audit Center with historical log review and grade-reversion capability.
 """
+from html import escape
 import json
 from datetime import datetime
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QTableWidget, QTableWidgetItem, QHeaderView, QComboBox, QLineEdit, QStackedWidget, QScrollArea
-from PySide6.QtGui import QDoubleValidator
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QTableWidget, QTableWidgetItem, QHeaderView, QComboBox, QLineEdit, QStackedWidget, QScrollArea, QDialog
+from PySide6.QtGui import QDoubleValidator, QPixmap, QPageLayout, QPageSize, QTextDocument
+from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtCore import Qt, Signal
 import core.theme as theme
 import core.database as db
@@ -18,8 +20,31 @@ from core.widgets import (
     ModernCard, StatusBadge, MetricCard, PageHeader, ModernSearchBar,
     PaginationBar
 )
+from modules.id_card_render import populate_asset_combo
 
 SUBJECTS = ["English", "Mathematics", "Science", "Urdu", "Computer", "Islamiat"]
+
+
+def _apply_asset_preview(label: QLabel, path: str, width: int, height: int) -> None:
+    """Update a label to display an uploaded stamp/signature asset."""
+    pixmap = QPixmap(path) if path else QPixmap()
+    if not pixmap.isNull():
+        label.setPixmap(pixmap.scaled(
+            width, height, Qt.KeepAspectRatio, Qt.SmoothTransformation
+        ))
+        label.setText("")
+    else:
+        label.setPixmap(QPixmap())
+        label.setText("")
+
+
+def _asset_preview(path: str, width: int, height: int) -> QLabel:
+    """Return a label displaying an uploaded stamp/signature asset."""
+    label = QLabel()
+    label.setAlignment(Qt.AlignCenter)
+    label.setFixedHeight(height)
+    _apply_asset_preview(label, path, width, height)
+    return label
 
 
 class MarkInput(QLineEdit):
@@ -486,10 +511,48 @@ class ResultsView(QWidget):
         btn_back.clicked.connect(lambda: self.stack.setCurrentIndex(0))
         header.add_action(btn_back)
 
+        self._active_report_context = {
+            "student": s,
+            "cls": cls,
+            "term": term,
+            "session": session,
+            "subject_data": subject_data,
+            "min_subject_pct": min_subject_pct,
+            "total_obtained": total_obtained,
+            "max_total": max_total,
+            "pct": pct,
+            "grade": grade,
+            "is_passed": is_passed,
+        }
+
         btn_print = theme.create_primary_button("Print Official Transcript")
-        btn_print.clicked.connect(lambda: None)
+        btn_print.clicked.connect(self._print_report_card)
         header.add_action(btn_print)
         self.report_card_lay.addWidget(header)
+
+        auth_card = ModernCard()
+        auth_lay = QHBoxLayout(auth_card)
+        auth_lay.setContentsMargins(20, 10, 20, 10)
+        auth_lay.setSpacing(12)
+        lbl_rc_stamp = QLabel("Official Stamp:")
+        lbl_rc_stamp.setFont(theme.font_bold())
+        auth_lay.addWidget(lbl_rc_stamp)
+        self.rc_stamp_combo = QComboBox()
+        self.rc_stamp_combo.setFixedHeight(36)
+        self.rc_stamp_combo.setMinimumWidth(190)
+        populate_asset_combo(self.rc_stamp_combo, "stamp")
+        auth_lay.addWidget(self.rc_stamp_combo)
+
+        lbl_rc_sign = QLabel("Authorized Signature:")
+        lbl_rc_sign.setFont(theme.font_bold())
+        auth_lay.addWidget(lbl_rc_sign)
+        self.rc_signature_combo = QComboBox()
+        self.rc_signature_combo.setFixedHeight(36)
+        self.rc_signature_combo.setMinimumWidth(190)
+        populate_asset_combo(self.rc_signature_combo, "signature")
+        auth_lay.addWidget(self.rc_signature_combo)
+        auth_lay.addStretch()
+        self.report_card_lay.addWidget(auth_card)
 
         card = ModernCard()
         card_lay = QVBoxLayout(card)
@@ -601,19 +664,143 @@ class ResultsView(QWidget):
         s_lay.addWidget(badge_status)
         card_lay.addWidget(summary_box)
 
-        # Signatures
-        foot = QLabel(
-            "<i>Remarks: Demonstrates consistent academic aptitude, diligence, and commendable class engagement.</i><br><br>"
-            "<b>Class Teacher Signature:</b> ____________________ &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; "
-            "<b>Principal Authorization:</b> ____________________"
+        # Remarks and official authorization signatures
+        remarks = QLabel(
+            "<i>Remarks: Demonstrates consistent academic aptitude, diligence, and commendable class engagement.</i>"
         )
-        foot.setFont(theme.font_regular())
-        foot.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; line-height: 1.8;")
-        card_lay.addWidget(foot)
+        remarks.setFont(theme.font_regular())
+        remarks.setWordWrap(True)
+        remarks.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; line-height: 1.8;")
+        card_lay.addWidget(remarks)
+
+        stamp_asset = db.get_institution_asset("stamp", str(self.rc_stamp_combo.currentData() or "")) or {}
+        signature_asset = db.get_institution_asset("signature", str(self.rc_signature_combo.currentData() or "")) or {}
+
+        sign_row = QHBoxLayout()
+        sign_row.setSpacing(24)
+
+        teacher_lbl = QLabel("<b>Class Teacher Signature:</b> ____________________")
+        teacher_lbl.setFont(theme.font_regular())
+        teacher_lbl.setStyleSheet(f"color: {theme.TEXT_SECONDARY};")
+        sign_row.addWidget(teacher_lbl, 0, Qt.AlignBottom)
+        sign_row.addStretch()
+
+        principal_block = QVBoxLayout()
+        principal_block.setSpacing(2)
+        self.rc_signature_preview = _asset_preview(
+            str(signature_asset.get("path") or ""), 160, 42
+        )
+        self.rc_signature_preview.setToolTip("Authorized signature from IT Settings")
+        principal_block.addWidget(self.rc_signature_preview, 0, Qt.AlignHCenter)
+        principal_lbl = QLabel("<b>Principal Authorization:</b> ____________________")
+        principal_lbl.setFont(theme.font_regular())
+        principal_lbl.setStyleSheet(f"color: {theme.TEXT_SECONDARY};")
+        principal_block.addWidget(principal_lbl)
+        sign_row.addLayout(principal_block)
+
+        self.rc_stamp_preview = _asset_preview(str(stamp_asset.get("path") or ""), 66, 66)
+        self.rc_stamp_preview.setToolTip("Official school stamp from IT Settings")
+        sign_row.addWidget(self.rc_stamp_preview, 0, Qt.AlignBottom)
+
+        self.rc_stamp_combo.currentIndexChanged.connect(self._update_report_card_assets)
+        self.rc_signature_combo.currentIndexChanged.connect(self._update_report_card_assets)
+
+        card_lay.addLayout(sign_row)
 
         self.report_card_lay.addWidget(card)
         self.report_card_lay.addStretch()
         self.stack.setCurrentIndex(1)
+
+    def _update_report_card_assets(self, *_args):
+        if hasattr(self, "rc_stamp_combo") and hasattr(self, "rc_stamp_preview"):
+            stamp_asset = db.get_institution_asset("stamp", str(self.rc_stamp_combo.currentData() or "")) or {}
+            _apply_asset_preview(self.rc_stamp_preview, str(stamp_asset.get("path") or ""), 66, 66)
+        if hasattr(self, "rc_signature_combo") and hasattr(self, "rc_signature_preview"):
+            sign_asset = db.get_institution_asset("signature", str(self.rc_signature_combo.currentData() or "")) or {}
+            _apply_asset_preview(self.rc_signature_preview, str(sign_asset.get("path") or ""), 160, 42)
+
+    def _report_card_html(self) -> str:
+        ctx = getattr(self, "_active_report_context", None)
+        if not ctx:
+            return ""
+        s = ctx["student"]
+        school = escape(db.get_app_data("systemName", "EXCELLENCE SCHOOL SYSTEM") or "EXCELLENCE SCHOOL SYSTEM")
+        stamp_id = str(self.rc_stamp_combo.currentData() or "") if hasattr(self, "rc_stamp_combo") else ""
+        sign_id = str(self.rc_signature_combo.currentData() or "") if hasattr(self, "rc_signature_combo") else ""
+        stamp_asset = db.get_institution_asset("stamp", stamp_id) or {}
+        sign_asset = db.get_institution_asset("signature", sign_id) or {}
+        stamp_uri = theme.image_to_data_uri(str(stamp_asset.get("path") or ""), 160, 160)
+        sign_uri = theme.image_to_data_uri(str(sign_asset.get("path") or ""), 260, 90)
+
+        rows_html = []
+        for subj in SUBJECTS:
+            sc = float(ctx["subject_data"].get(subj, 75.0))
+            sub_grade, _ = self.get_grade(sc)
+            sub_status = "Passed" if sc >= ctx["min_subject_pct"] else "Failed"
+            status_color = "#059669" if sub_status == "Passed" else "#DC2626"
+            rows_html.append(
+                f"<tr><td>{escape(subj)}</td><td align='center'>100</td>"
+                f"<td align='center'>{sc:.1f}</td><td align='center'>{sc:.1f}%</td>"
+                f"<td align='center'><b>{escape(sub_grade)}</b></td>"
+                f"<td align='center' style='color:{status_color}'><b>{sub_status}</b></td></tr>"
+            )
+        sign_img = f"<img src='{sign_uri}' height='44' /><br>" if sign_uri else "<div style='height:44px'>&nbsp;</div>"
+        stamp_img = f"<img src='{stamp_uri}' height='72' />" if stamp_uri else "<span style='color:#94A3B8;font-size:8pt'>Official Stamp</span>"
+        status_txt = "PASSED" if ctx["is_passed"] else "FAILED"
+        status_bg = "#ECFDF5" if ctx["is_passed"] else "#FEF2F2"
+        status_fg = "#059669" if ctx["is_passed"] else "#DC2626"
+
+        return f"""<html><head><style>
+            body {{ font-family: Arial, sans-serif; color: #0F172A; font-size: 10pt; margin: 18px; }}
+            h1 {{ color: #4F46E5; text-align: center; margin: 0 0 4px; font-size: 18pt; }}
+            .sub {{ color: #64748B; text-align: center; font-weight: bold; margin-bottom: 18px; font-size: 10pt; }}
+            table {{ width: 100%; border-collapse: collapse; margin-top: 10px; }}
+            th, td {{ border: 1px solid #E2E8F0; padding: 8px 10px; }}
+            th {{ background-color: #F8FAFC; color: #475569; font-size: 9pt; text-transform: uppercase; }}
+        </style></head><body>
+            <h1>{school}</h1>
+            <div class='sub'>OFFICIAL TRANSCRIPT &amp; SUBJECT EVALUATION — {escape(ctx['term'].upper())}</div>
+            <table>
+                <tr>
+                    <td width='50%'><b>Candidate:</b> {escape(s.get_full_name())}<br><b>Admission No:</b> #{escape(s.admission_no)}<br><b>Father's Name:</b> {escape(s.father_name or '—')}</td>
+                    <td width='50%'><b>Class Grade:</b> {escape(ctx['cls'])}<br><b>Evaluation Term:</b> {escape(ctx['term'])}<br><b>Academic Session:</b> {escape(ctx['session'])}</td>
+                </tr>
+            </table>
+            <table>
+                <tr><th align='left'>Subject</th><th>Max Marks</th><th>Obtained</th><th>Percentage</th><th>Grade</th><th>Status</th></tr>
+                {''.join(rows_html)}
+            </table>
+            <table style='margin-top:14px;background:{status_bg}'>
+                <tr>
+                    <td><b>Cumulative Marks:</b> {ctx['total_obtained']:.0f} / {ctx['max_total']:.0f} &nbsp;|&nbsp; <b>Aggregate:</b> {ctx['pct']:.1f}% &nbsp;|&nbsp; <b>Grade:</b> <span style='color:#4F46E5'>{escape(ctx['grade'])}</span></td>
+                    <td align='right' style='color:{status_fg}'><b>{status_txt}</b></td>
+                </tr>
+            </table>
+            <table style='margin-top:26px'>
+                <tr>
+                    <td width='36%' align='center' valign='bottom' style='border:0'><div style='height:44px'>&nbsp;</div><div style='border-top:1px solid #94A3B8;padding-top:4px;color:#64748B'><b>Class Teacher Signature</b></div></td>
+                    <td width='36%' align='center' valign='bottom' style='border:0'>{sign_img}<div style='border-top:1px solid #94A3B8;padding-top:4px;color:#64748B'><b>Principal Authorization</b></div></td>
+                    <td width='28%' align='center' valign='middle' style='border:0'>{stamp_img}</td>
+                </tr>
+            </table>
+        </body></html>"""
+
+    def _print_report_card(self):
+        html = self._report_card_html()
+        if not html:
+            return
+        ctx = self._active_report_context
+        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+        printer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
+        printer.setPageOrientation(QPageLayout.Orientation.Portrait)
+        printer.setDocName(f"Transcript - {ctx['student'].get_full_name()} ({ctx['term']})")
+        dialog = QPrintDialog(printer, self)
+        dialog.setWindowTitle("Print Official Transcript")
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        document = QTextDocument()
+        document.setHtml(html)
+        document.print(printer)
 
     # --- 3. INSTITUTIONAL PROGRESSION & AUDIT CENTER ---
     def create_promotion_view(self) -> QWidget:

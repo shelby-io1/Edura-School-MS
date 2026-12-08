@@ -195,13 +195,15 @@ class MainWindow(QMainWindow):
         sec_academic.add_option("Weekly Timetable", "📅", "academicModule:timetable")
         sec_academic.add_option("Curriculum Syllabus", "📖", "syllabus")
         sec_academic.add_option("Exam Results & Cards", "📊", "results")
+        sec_academic.add_option("Quizzes & Assessments", "\u270f\ufe0f", "quizzes")
+        sec_academic.add_option("Homework Assignments", "\U0001f4dd", "assignments")
         self.nav_layout.addWidget(sec_academic)
         self.sidebar_sections["ACADEMICS"] = sec_academic
 
         # 5. FINANCE & ACCOUNTS
         sec_fin = CollapsibleNavSection("FINANCE & ACCOUNTS", self.navigate_to, self)
         sec_fin.add_option("Student Fee Ledger", "💳", "financeModule:ledger")
-        sec_fin.add_option("Billing Rates & Policy", "⚙️", "financeModule:config")
+        sec_fin.add_option("Bill Design & Printing", "⚙️", "financeModule:config")
         sec_fin.add_option("Staff Payroll Slips", "💵", "financeModule:payroll")
         sec_fin.add_option("Operating Surplus P&L", "📈", "financeModule:pnl")
         self.nav_layout.addWidget(sec_fin)
@@ -216,16 +218,7 @@ class MainWindow(QMainWindow):
         self.nav_layout.addWidget(sec_rep)
         self.sidebar_sections["REPORTS CENTER"] = sec_rep
 
-        # 7. CLASSROOM TOOLS
-        sec_cls = CollapsibleNavSection("CLASSROOM TOOLS", self.navigate_to, self)
-        sec_cls.add_option("Quizzes & Assessments", "✏️", "quizzes")
-        sec_cls.add_option("Homework Assignments", "📝", "assignments")
-        sec_cls.add_option("Curriculum Syllabus", "📖", "syllabus")
-        sec_cls.add_option("Exam Results & Cards", "📊", "results")
-        self.nav_layout.addWidget(sec_cls)
-        self.sidebar_sections["CLASSROOM TOOLS"] = sec_cls
-
-        # 8. SYSTEM & SETTINGS
+        # 7. SYSTEM & SETTINGS
         sec_sys = CollapsibleNavSection("SYSTEM & SETTINGS", self.navigate_to, self)
         sec_sys.add_option("Task Reminders", "🔔", "reminders")
         sec_sys.add_option("IT Settings", "🛠️", "settingsModule")
@@ -313,8 +306,24 @@ class MainWindow(QMainWindow):
 
 
     def update_sidebar_branding(self):
+        from modules.id_card_render import clear_asset_cache
+        clear_asset_cache()
         school_name = db.get_app_data("systemName", "EXCELLENCE SCHOOL SYSTEM")
         logo_path = db.get_app_data("logoPath", "")
+
+        # Keep the dashboard and existing finance controls in sync with IT Settings.
+        if hasattr(self, "view_dashboard"):
+            self.view_dashboard.refresh_data()
+        if hasattr(self, "view_finance"):
+            self.view_finance._refresh_currency_labels()
+            if hasattr(self.view_finance, "refresh_branding"):
+                self.view_finance.refresh_branding()
+        if hasattr(self, "view_staff"):
+            self.view_staff.refresh_data()
+            if hasattr(self.view_staff, "profile_id_card"):
+                self.view_staff.profile_id_card.refresh_branding()
+        if hasattr(self, "view_students") and hasattr(self.view_students, "profile_id_card"):
+            self.view_students.profile_id_card.refresh_branding()
 
         # 1. Update Window Title
         self.setWindowTitle(f"Edura — {school_name}")
@@ -421,7 +430,7 @@ class MainWindow(QMainWindow):
             "financeModule": "Finance & Accounts",
             "financeModule:hub": "Finance / Overview",
             "financeModule:ledger": "Finance / Student Fee Ledger",
-            "financeModule:config": "Finance / Billing Rates & Policy",
+            "financeModule:config": "Finance / Bill Design & Printing",
             "financeModule:payroll": "Finance / Staff Payroll",
             "financeModule:pnl": "Finance / Operating Margin P&L",
             "reportsModule": "Reports Center",
@@ -563,8 +572,7 @@ def main():
     app.installEventFilter(dialog_style)
     app._dialog_card_style_filter = dialog_style
     db.initialize_database()
-    app.setPalette(theme.create_light_palette())
-    app.setStyleSheet(theme.GLOBAL_QSS)
+    theme.apply_light_theme(app)
 
     window = MainWindow()
     window.show()

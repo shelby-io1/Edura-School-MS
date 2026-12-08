@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QTableW
 from PySide6.QtCore import Qt, Signal
 import core.theme as theme
 import core.database as db
+from core.currency import format_currency
 from core.widgets import ModernCard, MetricCard, StatusBadge, PageHeader
 from datetime import date
 
@@ -58,7 +59,7 @@ class DashboardView(QWidget):
         self.kpi_students = MetricCard("Total Students", "0", "👥", theme.PRIMARY, theme.PRIMARY_LIGHT, "100% Enrolled")
         self.kpi_staff = MetricCard("Faculty & Staff", "0", "👨‍🏫", theme.SECONDARY, theme.SECONDARY_LIGHT, "Active Directory")
         self.kpi_attendance = MetricCard("Today's Attendance", "—", "📅", "#8B5CF6", "#F5F3FF", "Students and staff")
-        self.kpi_finance = MetricCard("Monthly Tuition Dues", "Rs. 7.50M", "💰", theme.WARNING, theme.WARNING_LIGHT, "Projected Inflow")
+        self.kpi_finance = MetricCard("Monthly Tuition Dues", "?", "💰", theme.WARNING, theme.WARNING_LIGHT, "Projected Inflow")
 
         kpi_layout.addWidget(self.kpi_students)
         kpi_layout.addWidget(self.kpi_staff)
@@ -214,7 +215,7 @@ class DashboardView(QWidget):
         sports = float(db.get_app_data("fee_sports", "800"))
         utilities = float(db.get_app_data("fee_utilities", "700"))
         tot_fee = tuition + it_lab + sports + utilities
-        self.kpi_finance.set_value(f"Rs. {(len(students) * tot_fee) / 1_000_000:.2f}M")
+        self.kpi_finance.set_value(f"{format_currency((len(students) * tot_fee) / 1_000_000, 2)}M")
 
         # Class Breakdown
         class_counts = {str(i): 0 for i in range(1, 11)}

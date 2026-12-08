@@ -166,6 +166,10 @@ class ProfileIDCardPanel(QWidget):
         self._update_badges()
         self._update_actions()
 
+    def refresh_branding(self):
+        self.branding = load_branding()
+        self._sync_preview()
+
     def _style_toggle(self, button: QPushButton, active: bool):
         if active:
             bg, fg, border = theme.PRIMARY, "#FFFFFF", theme.PRIMARY

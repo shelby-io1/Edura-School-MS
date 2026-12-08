@@ -4,8 +4,8 @@ import re
 import uuid
 import copy
 
-from PySide6.QtCore import Qt, Signal, QSize
-from PySide6.QtGui import QFont
+from PySide6.QtCore import Qt, Signal, QSize, QTimer
+from PySide6.QtGui import QFont, QTextDocument
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox, QTabWidget,
     QProgressBar, QMessageBox, QTreeWidget, QTreeWidgetItem, QDialog, QFrame,
@@ -20,10 +20,19 @@ from core.widgets import ModernCard, PageHeader
 STATUSES = ("Not started", "In progress", "Completed")
 
 
-class CopySyllabusDialog(QDialog):
-    """Choose whole-syllabus or selected-topic copy into another academic year."""
+class SyllabusTreeWidget(QTreeWidget):
+    resized = Signal()
 
-    def __init__(self, source_session, class_name, subject_name, selected_count, parent=None):
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.resized.emit()
+
+
+class CopySyllabusDialog(QDialog):
+    """Choose copy destination and syllabus scope in one dialog."""
+
+    def __init__(self, source_session, class_name, subject_name, source_chapters,
+                 terms, current_term_index, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Copy Syllabus")
         self.setModal(True)
@@ -37,6 +46,11 @@ class CopySyllabusDialog(QDialog):
         self.class_name = class_name
         self.subject_name = subject_name
         self.scope = "whole"
+        self.destination = "next_term"
+        self.current_term_index = current_term_index
+        self.terms = terms
+        self.next_session = next_session
+        self.topic_records = []
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 22, 24, 20)
@@ -52,10 +66,22 @@ class CopySyllabusDialog(QDialog):
         layout.addWidget(source)
 
         form = QFormLayout()
-        self.target_session = QLineEdit(next_session)
-        self.target_session.setPlaceholderText("e.g. 2027-2028")
-        self.target_session.setFixedHeight(38)
-        form.addRow("Copy to academic year:", self.target_session)
+        self.destination_combo = QComboBox()
+        self.destination_combo.setFixedHeight(38)
+        can_copy_to_term = current_term_index >= 0 and current_term_index + 1 < len(terms)
+        if can_copy_to_term:
+            next_term_name = terms[current_term_index + 1].get("name", "next term")
+            self.destination_combo.addItem(
+                f"Next term · {next_term_name}", "next_term"
+            )
+        if next_session:
+            self.destination_combo.addItem(
+                f"Next academic year · {next_session}", "next_year"
+            )
+        if not self.destination_combo.count():
+            self.destination_combo.addItem("No next term or academic year configured", "none")
+            self.destination_combo.setEnabled(False)
+        form.addRow("Copy destination:", self.destination_combo)
         layout.addLayout(form)
 
         card = QFrame()
@@ -66,10 +92,9 @@ class CopySyllabusDialog(QDialog):
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(14, 12, 14, 12)
         card_layout.setSpacing(8)
-        self.radio_whole = QRadioButton("Copy the complete syllabus for this class and subject")
-        self.radio_selected = QRadioButton(f"Copy selected topics from this term ({selected_count})")
+        self.radio_whole = QRadioButton("Copy all topics in the current term")
+        self.radio_selected = QRadioButton("Copy selected topics (0)")
         self.radio_whole.setChecked(True)
-        self.radio_selected.setEnabled(selected_count > 0)
         radio_style = f"""
             QRadioButton {{ color: {theme.TEXT_PRIMARY}; spacing: 5px; }}
             QRadioButton:checked {{ color: {theme.PRIMARY}; font-weight: 700; }}
@@ -83,50 +108,106 @@ class CopySyllabusDialog(QDialog):
         group.addButton(self.radio_selected)
         self.radio_whole.toggled.connect(self._update_summary)
         self.radio_selected.toggled.connect(self._update_summary)
+        self.destination_combo.currentIndexChanged.connect(self._update_summary)
         card_layout.addWidget(self.radio_whole)
         card_layout.addWidget(self.radio_selected)
+        self.topic_tree = QTreeWidget()
+        self.topic_tree.setHeaderHidden(True)
+        self.topic_tree.setRootIsDecorated(True)
+        self.topic_tree.setMinimumHeight(150)
+        self.topic_tree.setMaximumHeight(220)
+        self.topic_tree.setStyleSheet(
+            f"QTreeWidget {{ background: {theme.SURFACE}; color: {theme.TEXT_PRIMARY}; "
+            f"border: 1px solid {theme.BORDER_COLOR}; border-radius: 8px; }}"
+        )
+        for chapter in source_chapters:
+            chapter_item = QTreeWidgetItem([chapter.get("title", "Chapter")])
+            chapter_item.setFlags(Qt.ItemIsEnabled)
+            for topic in chapter.get("topics", []):
+                topic_item = QTreeWidgetItem([topic.get("title", "Topic")])
+                topic_item.setFlags(topic_item.flags() | Qt.ItemIsUserCheckable)
+                topic_item.setCheckState(0, Qt.Unchecked)
+                topic_item.setData(0, Qt.UserRole, len(self.topic_records))
+                self.topic_records.append((chapter, topic))
+                chapter_item.addChild(topic_item)
+            self.topic_tree.addTopLevelItem(chapter_item)
+            chapter_item.setExpanded(True)
+        self.topic_tree.itemChanged.connect(self._topic_selection_changed)
+        card_layout.addWidget(self.topic_tree)
         layout.addWidget(card)
 
         self.summary = QLabel("")
         self.summary.setWordWrap(True)
         self.summary.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; font-size: 11.5px;")
         layout.addWidget(self.summary)
-        self.target_session.textChanged.connect(self._update_summary)
-        self._update_summary()
 
         buttons = QHBoxLayout()
         buttons.addStretch()
         cancel = theme.create_outline_button("Cancel")
         cancel.clicked.connect(self.reject)
         buttons.addWidget(cancel)
-        self.copy_button = theme.create_primary_button("Copy Syllabus")
+        self.copy_button = theme.create_primary_button("Copy")
         self.copy_button.clicked.connect(self._accept_if_valid)
         buttons.addWidget(self.copy_button)
         layout.addLayout(buttons)
+        self._update_summary()
+
+    def _topic_selection_changed(self, *_args):
+        count = len(self.selected_topics())
+        self.radio_selected.setText(f"Copy selected topics ({count})")
+        self._update_summary()
+
+    def selected_topics(self):
+        selected = []
+        for chapter_index in range(self.topic_tree.topLevelItemCount()):
+            chapter_item = self.topic_tree.topLevelItem(chapter_index)
+            for topic_index in range(chapter_item.childCount()):
+                topic_item = chapter_item.child(topic_index)
+                if topic_item.checkState(0) == Qt.Checked:
+                    record_index = topic_item.data(0, Qt.UserRole)
+                    selected.append(self.topic_records[record_index])
+        return selected
 
     def _update_summary(self, *_args):
-        destination = self.target_session.text().strip()
+        self.destination = self.destination_combo.currentData()
         whole = self.radio_whole.isChecked()
         self.scope = "whole" if whole else "selected"
-        mode = "the full syllabus" if whole else "the selected topics"
-        self.summary.setText(
-            f"{mode.title()} will be copied from {self.source_session} to "
-            f"{destination or 'the new academic year'}. Copied topics start as Not started; "
-            "the source syllabus stays unchanged."
+        if self.destination == "none":
+            self.summary.setText("Configure academic terms and the academic year before copying.")
+            if hasattr(self, "copy_button"):
+                self.copy_button.setEnabled(False)
+            return
+        self.radio_whole.setText(
+            "Copy all topics in the current term" if self.destination == "next_term"
+            else "Copy the complete syllabus for this class and subject"
         )
-        configured = db.get_academic_terms(destination) if destination else []
-        if destination and not configured:
-            self.summary.setText(
-                self.summary.text() + " Terms will be created in the same order; "
-                "set their dates in IT Settings before using that year."
-            )
+        if self.destination == "next_term":
+            target_term = self.terms[self.current_term_index + 1].get("name", "next term")
+            mode = "all topics in this term" if whole else "the selected topics"
+            summary = f"Copy {mode} to {target_term} in {self.source_session}."
+        else:
+            mode = "the complete syllabus" if whole else "the selected topics"
+            summary = f"Copy {mode} to {self.next_session}."
+            configured = db.get_academic_terms(self.next_session) if self.next_session else []
+            if not configured:
+                summary += " Terms will be created in the same order; set their dates in IT Settings before use."
+        summary += " Copied topics start as Not started; the source stays unchanged."
+        selected_count = len(self.selected_topics())
+        if not whole and selected_count == 0:
+            summary = "Select one or more topics from the list below. " + summary
+        self.summary.setText(summary)
         if hasattr(self, "copy_button"):
-            self.copy_button.setEnabled(bool(destination) and destination != self.source_session)
+            self.copy_button.setEnabled(
+                self.destination in ("next_term", "next_year")
+                and (whole or selected_count > 0)
+            )
 
     def _accept_if_valid(self):
-        self.target_session_value = self.target_session.text().strip()
-        if not self.target_session_value or self.target_session_value == self.source_session:
+        if self.destination not in ("next_term", "next_year"):
             return
+        if self.scope == "selected" and not self.selected_topics():
+            return
+        self.target_session_value = self.next_session if self.destination == "next_year" else self.source_session
         self.accept()
 
 
@@ -258,18 +339,12 @@ class SyllabusView(QWidget):
         self.btn_add_topic = theme.create_outline_button("+ Add Topic")
         self.btn_add_topic.clicked.connect(self.add_topic)
         actions.addWidget(self.btn_add_topic)
-        self.btn_move = theme.create_secondary_button("Move to Next Term")
-        self.btn_move.clicked.connect(self.move_to_next_term)
-        actions.addWidget(self.btn_move)
-        self.btn_history = theme.create_ghost_button("View History")
-        self.btn_history.clicked.connect(self.view_topic_history)
-        actions.addWidget(self.btn_history)
-        self.btn_copy_year = theme.create_outline_button("Copy to Next Year")
-        self.btn_copy_year.setToolTip(
-            "Copy the complete syllabus, or Ctrl/Shift-select topics in the current term."
+        self.btn_copy = theme.create_outline_button("Copy")
+        self.btn_copy.setToolTip(
+            "Copy this term or selected topics to the next term or academic year."
         )
-        self.btn_copy_year.clicked.connect(self.copy_to_next_year)
-        actions.addWidget(self.btn_copy_year)
+        self.btn_copy.clicked.connect(self.copy_syllabus)
+        actions.addWidget(self.btn_copy)
         actions.addStretch(1)
         self.save_state_label = QLabel("")
         self.save_state_label.setFont(theme.font_small())
@@ -381,9 +456,11 @@ class SyllabusView(QWidget):
             tab = QWidget()
             tab_layout = QVBoxLayout(tab)
             tab_layout.setContentsMargins(8, 8, 8, 8)
-            tree = QTreeWidget()
+            tree = SyllabusTreeWidget()
             tree.setColumnCount(4)
             tree.setHeaderLabels(["Chapter / Topic", "Learning objectives / notes", "Progress", "Actions"])
+            for column in range(4):
+                tree.headerItem().setTextAlignment(column, Qt.AlignCenter)
             tree.setAlternatingRowColors(True)
             tree.setStyleSheet(
                 f"QTreeWidget::item:selected {{ background-color: {theme.PRIMARY_LIGHT}; "
@@ -394,17 +471,24 @@ class SyllabusView(QWidget):
             tree.setWordWrap(True)
             tree.setSelectionMode(QTreeWidget.ExtendedSelection)
             tree.setEditTriggers(QTreeWidget.NoEditTriggers)
-            tree.header().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+            tree.header().setSectionResizeMode(0, QHeaderView.Fixed)
             tree.header().setSectionResizeMode(1, QHeaderView.Stretch)
             tree.header().setSectionResizeMode(2, QHeaderView.Fixed)
             tree.header().setSectionResizeMode(3, QHeaderView.Fixed)
-            tree.setColumnWidth(2, 145)
-            tree.setColumnWidth(3, 100)
+            tree.setColumnWidth(0, 180)
+            tree.setColumnWidth(2, 285)
+            tree.setColumnWidth(3, 150)
             tree.setMinimumHeight(330)
             tree.itemSelectionChanged.connect(self._update_actions)
+            tree.resized.connect(
+                lambda current_tree=tree: QTimer.singleShot(
+                    0, lambda: self._fit_topic_rows(current_tree)
+                )
+            )
             self.term_trees[term.get("id", "")] = tree
             tab_layout.addWidget(tree)
             self._populate_tree(term, tree)
+            QTimer.singleShot(0, lambda current_tree=tree: self._fit_topic_rows(current_tree))
             title = str(term.get("name", f"Term {index + 1}"))
             start = self._short_date(term.get("start_date", ""))
             end = self._short_date(term.get("end_date", ""))
@@ -444,31 +528,83 @@ class SyllabusView(QWidget):
                 for column in range(4):
                     item.setSizeHint(column, QSize(0, 48))
                 chapter_item.addChild(item)
-                status = QComboBox()
-                status.addItems(STATUSES)
-                status.setFixedHeight(34)
+                status_widget = QWidget()
+                status_layout = QHBoxLayout(status_widget)
+                status_layout.setContentsMargins(4, 0, 2, 0)
+                status_layout.setSpacing(4)
+                status_group = QButtonGroup(status_widget)
+                status_group.setExclusive(True)
                 value = topic.get("status", STATUSES[0])
-                status.setCurrentText(value if value in STATUSES else STATUSES[0])
-                status.currentTextChanged.connect(
-                    lambda value, tid=term_id, topic_id=topic.get("id"):
-                    self._set_topic_status(tid, topic_id, value)
-                )
-                tree.setItemWidget(item, 2, status)
+                value = value if value in STATUSES else STATUSES[0]
+                for label, status_value in (
+                    ("Not started", "Not started"),
+                    ("In progress", "In progress"),
+                    ("Completed", "Completed"),
+                ):
+                    radio = QRadioButton(label)
+                    radio.setStyleSheet(
+                        f"QRadioButton {{ color: {theme.TEXT_PRIMARY}; spacing: 5px; }}"
+                        f"QRadioButton:checked {{ color: {theme.PRIMARY}; font-weight: 700; }}"
+                        f"QRadioButton::indicator {{ width: 15px; height: 15px; "
+                        "border: 2px solid #94A3B8; border-radius: 8px; background: white; }"
+                        f"QRadioButton::indicator:checked {{ border-color: {theme.PRIMARY}; "
+                        f"background-color: {theme.PRIMARY}; }}"
+                    )
+                    radio.setChecked(value == status_value)
+                    radio.toggled.connect(
+                        lambda checked, tid=term_id, topic_id=topic.get("id"), selected=status_value:
+                        self._set_topic_status(tid, topic_id, selected) if checked else None
+                    )
+                    status_group.addButton(radio)
+                    status_layout.addWidget(radio)
+                status_layout.addStretch(1)
+                tree.setItemWidget(item, 2, status_widget)
                 tree.setItemWidget(item, 3, self._row_actions(
                     "topic", term_id, chapter.get("id"), topic.get("id")
                 ))
             chapter_item.setExpanded(True)
 
+    def _fit_topic_rows(self, tree):
+        if not tree or tree.width() <= 0:
+            return
+        text_width = max(100, tree.columnWidth(1) - 18)
+        for chapter_index in range(tree.topLevelItemCount()):
+            chapter = tree.topLevelItem(chapter_index)
+            for topic_index in range(chapter.childCount()):
+                item = chapter.child(topic_index)
+                document = QTextDocument()
+                document.setDocumentMargin(0)
+                document.setDefaultFont(theme.font_regular())
+                document.setPlainText(item.text(1))
+                document.setTextWidth(text_width)
+                title_document = QTextDocument()
+                title_document.setDocumentMargin(0)
+                title_document.setDefaultFont(item.font(0))
+                title_document.setPlainText(item.text(0))
+                title_document.setTextWidth(max(100, tree.columnWidth(0) - 36))
+                height = max(
+                    48,
+                    int(max(document.size().height(), title_document.size().height()) + 18),
+                )
+                for column in range(4):
+                    item.setSizeHint(column, QSize(0, height))
+
     def _row_actions(self, kind, term_id, chapter_id, topic_id=None):
         widget = QWidget()
         layout = QHBoxLayout(widget)
         layout.setContentsMargins(2, 2, 2, 2)
-        layout.setSpacing(6)
+        layout.setSpacing(2)
+        layout.addStretch(1)
         edit = theme.create_table_button("✎", "outline")
         edit.setFixedSize(34, 32)
         edit.setFont(QFont("Segoe UI Symbol", 15))
         edit.setToolTip("Edit chapter" if kind == "chapter" else "Edit topic")
         edit.setAccessibleName(edit.toolTip())
+        edit.setStyleSheet(
+            f"QPushButton {{ background: {theme.PRIMARY}; color: white; border: none; "
+            "border-radius: 7px; padding: 0; font-size: 17px; }"
+            f"QPushButton:hover {{ background: {theme.PRIMARY_DARK}; }}"
+        )
         edit.clicked.connect(
             lambda: self._edit_chapter(term_id, chapter_id)
             if kind == "chapter" else self._edit_topic(term_id, chapter_id, topic_id)
@@ -476,15 +612,55 @@ class SyllabusView(QWidget):
         layout.addWidget(edit)
         delete = theme.create_table_button("🗑", "danger")
         delete.setFixedSize(34, 32)
-        delete.setFont(QFont("Segoe UI Emoji", 13))
+        delete.setFont(QFont("Segoe UI Symbol", 15))
         delete.setToolTip("Delete chapter" if kind == "chapter" else "Delete topic")
         delete.setAccessibleName(delete.toolTip())
+        delete.setStyleSheet(
+            f"QPushButton {{ background: {theme.DANGER}; color: white; border: none; "
+            "border-radius: 7px; padding: 0; font-size: 17px; font-weight: 700; }"
+            f"QPushButton:hover {{ background: {theme.DANGER_DARK}; }}"
+        )
         delete.clicked.connect(
             lambda: self._delete_chapter(term_id, chapter_id)
             if kind == "chapter" else self._delete_topic(term_id, chapter_id, topic_id)
         )
         layout.addWidget(delete)
+        if kind == "topic":
+            move = self._action_icon("↪", "Move to next term", theme.SECONDARY,
+                                     theme.SECONDARY_DARK)
+            term_index = next((i for i, term in enumerate(self.terms)
+                               if term.get("id") == term_id), -1)
+            topic = self._find_topic(term_id, chapter_id, topic_id)
+            move.setEnabled(
+                term_index >= 0 and term_index + 1 < len(self.terms)
+                and topic is not None and topic.get("status") != "Completed"
+            )
+            move.clicked.connect(
+                lambda: self.move_to_next_term(term_id, chapter_id, topic_id)
+            )
+            layout.addWidget(move)
+            history = self._action_icon("◷", "View history", theme.INFO, "#2563EB")
+            history.clicked.connect(
+                lambda: self.view_topic_history(term_id, chapter_id, topic_id)
+            )
+            layout.addWidget(history)
         return widget
+
+    @staticmethod
+    def _action_icon(glyph, label, color, hover_color):
+        button = theme.create_table_button(glyph, "outline")
+        button.setFixedSize(34, 32)
+        button.setFont(QFont("Segoe UI Symbol", 16))
+        button.setToolTip(label)
+        button.setAccessibleName(label)
+        button.setStyleSheet(f"""
+            QPushButton {{ background: {color}; color: white; border: none;
+                border-radius: 7px; font-size: 17px; font-weight: 700; padding: 0; }}
+            QPushButton:hover {{ background: {hover_color}; }}
+            QPushButton:disabled {{ background: {theme.SURFACE_MUTED};
+                color: {theme.TEXT_TERTIARY}; border: 1px solid {theme.BORDER_COLOR}; }}
+        """)
+        return button
 
     def _find_topic(self, term_id, chapter_id, topic_id):
         chapter = self._find_chapter(term_id, chapter_id)
@@ -623,12 +799,21 @@ class SyllabusView(QWidget):
         self._mark_dirty()
         self._build_tabs()
 
-    def move_to_next_term(self):
-        term, _tree, _item, kind, record = self._selected_node()
-        index = self.tabs.currentIndex()
-        if not term or kind != "topic" or index < 0 or index + 1 >= len(self.terms):
+    def move_to_next_term(self, term_id=None, chapter_id=None, topic_id=None):
+        if term_id is None:
+            term, _tree, _item, kind, record = self._selected_node()
+            index = self.tabs.currentIndex()
+            if not term or kind != "topic":
+                return
+            chapter, topic = record
+        else:
+            index = next((i for i, item in enumerate(self.terms)
+                          if item.get("id") == term_id), -1)
+            term = self.terms[index] if index >= 0 else None
+            chapter = self._find_chapter(term_id, chapter_id)
+            topic = self._find_topic(term_id, chapter_id, topic_id)
+        if not term or not chapter or not topic or index < 0 or index + 1 >= len(self.terms):
             return
-        chapter, topic = record
         if topic.get("status") == "Completed":
             QMessageBox.information(self, "Topic Completed", "Only unfinished topics can be moved.")
             return
@@ -659,11 +844,14 @@ class SyllabusView(QWidget):
         self._build_tabs()
         self.tabs.setCurrentIndex(index + 1)
 
-    def view_topic_history(self):
-        _term, _tree, _item, kind, record = self._selected_node()
-        if kind != "topic" or not record:
+    def view_topic_history(self, term_id=None, chapter_id=None, topic_id=None):
+        if topic_id is not None:
+            topic = self._find_topic(term_id, chapter_id, topic_id)
+        else:
+            _term, _tree, _item, kind, record = self._selected_node()
+            topic = record[1] if kind == "topic" and record else None
+        if not topic:
             return
-        topic = record[1]
         history = topic.get("history", [])
         lines = []
         for entry in history:
@@ -680,6 +868,12 @@ class SyllabusView(QWidget):
                 detail = (
                     f"Copied from {entry.get('from_session', 'previous year')}; "
                     f"progress reset from {entry.get('from_status', 'unknown')}"
+                )
+            elif entry.get("action") == "copied_to_next_term":
+                detail = (
+                    f"Copied from {entry.get('from_term_name', 'previous term')} to "
+                    f"{entry.get('to_term_name', 'next term')}; progress reset from "
+                    f"{entry.get('from_status', 'unknown')}"
                 )
             else:
                 detail = f"Added to {entry.get('term_name', 'term')}"
@@ -708,33 +902,23 @@ class SyllabusView(QWidget):
         layout.addLayout(buttons)
         dialog.exec()
 
-    def _selected_topics_in_current_term(self):
-        term, tree = self._current_tree()
-        if not term or not tree:
-            return []
-        selected = []
-        for item in tree.selectedItems():
-            data = item.data(0, Qt.UserRole)
-            if not data or data[0] != "topic" or not item.parent():
-                continue
-            chapter_data = item.parent().data(0, Qt.UserRole)
-            chapter = next((c for c in self._term_record(term["id"])["chapters"]
-                            if c.get("id") == chapter_data[1]), None)
-            topic = next((t for t in (chapter or {}).get("topics", [])
-                          if t.get("id") == data[1]), None)
-            if chapter and topic:
-                selected.append((chapter, topic))
-        return selected
-
-    def copy_to_next_year(self):
+    def copy_syllabus(self):
         if not self.terms:
             return
-        selected_topics = self._selected_topics_in_current_term()
+        current_index = self.tabs.currentIndex()
+        if current_index < 0 or current_index >= len(self.terms):
+            return
+        source_term = self.terms[current_index]
+        source_chapters = self._term_record(source_term["id"]).get("chapters", [])
         dialog = CopySyllabusDialog(
             self._loaded_session, self._loaded_class, self._loaded_subject,
-            len(selected_topics), self,
+            source_chapters, self.terms, current_index, self,
         )
         if dialog.exec() != QDialog.Accepted:
+            return
+        selected_topics = dialog.selected_topics()
+        if dialog.destination == "next_term":
+            self._copy_to_next_term(dialog.scope, selected_topics)
             return
         target_session = dialog.target_session_value
         target_terms = db.get_academic_terms(target_session)
@@ -872,6 +1056,98 @@ class SyllabusView(QWidget):
         self.save_state_label.setText(message)
         self.save_state_label.setStyleSheet(f"color: {theme.SECONDARY_DARK}; font-weight: 600;")
 
+    def _copy_to_next_term(self, scope, selected_topics):
+        source_index = self.tabs.currentIndex()
+        if source_index < 0 or source_index + 1 >= len(self.terms):
+            return
+        source_term = self.terms[source_index]
+        target_term = self.terms[source_index + 1]
+        updated_data = copy.deepcopy(self.data)
+        source_record = updated_data.setdefault("terms", {}).setdefault(
+            source_term["id"], {"chapters": []}
+        )
+        target_record = updated_data.setdefault("terms", {}).setdefault(
+            target_term["id"], {"chapters": []}
+        )
+        target_record.setdefault("chapters", [])
+
+        if scope == "whole":
+            if target_record["chapters"]:
+                answer = QMessageBox.question(
+                    self, "Replace Next Term Syllabus",
+                    f"{target_term.get('name')} already contains syllabus content. "
+                    "Replace it with a copy of this term?",
+                    QMessageBox.Yes | QMessageBox.No,
+                )
+                if answer != QMessageBox.Yes:
+                    return
+            target_record = copy.deepcopy(source_record)
+            for chapter in target_record.get("chapters", []):
+                chapter["id"] = uuid.uuid4().hex
+                for topic in chapter.get("topics", []):
+                    previous_status = topic.get("status", STATUSES[0])
+                    topic["id"] = uuid.uuid4().hex
+                    topic["status"] = STATUSES[0]
+                    topic.setdefault("history", []).append({
+                        "action": "copied_to_next_term",
+                        "from_term_id": source_term["id"],
+                        "from_term_name": source_term.get("name", ""),
+                        "to_term_id": target_term["id"],
+                        "to_term_name": target_term.get("name", ""),
+                        "from_status": previous_status,
+                        "date": date.today().isoformat(),
+                    })
+            updated_data["terms"][target_term["id"]] = target_record
+            message = f"Copied the full term syllabus to {target_term.get('name')}. Progress was reset."
+        else:
+            added = skipped = 0
+            for source_chapter, source_topic in selected_topics:
+                destination = next((chapter for chapter in target_record["chapters"]
+                                    if chapter.get("title", "").casefold() ==
+                                    source_chapter.get("title", "").casefold()), None)
+                if destination is None:
+                    destination = {
+                        "id": uuid.uuid4().hex,
+                        "title": source_chapter.get("title", ""),
+                        "topics": [],
+                    }
+                    target_record["chapters"].append(destination)
+                if any(topic.get("title", "").strip().casefold() ==
+                       source_topic.get("title", "").strip().casefold()
+                       for topic in destination["topics"]):
+                    skipped += 1
+                    continue
+                new_topic = copy.deepcopy(source_topic)
+                previous_status = new_topic.get("status", STATUSES[0])
+                new_topic["id"] = uuid.uuid4().hex
+                new_topic["status"] = STATUSES[0]
+                new_topic.setdefault("history", []).append({
+                    "action": "copied_to_next_term",
+                    "from_term_id": source_term["id"],
+                    "from_term_name": source_term.get("name", ""),
+                    "to_term_id": target_term["id"],
+                    "to_term_name": target_term.get("name", ""),
+                    "from_status": previous_status,
+                    "date": date.today().isoformat(),
+                })
+                destination["topics"].append(new_topic)
+                added += 1
+            if not added and skipped:
+                self.save_state_label.setText("All selected topics already exist in the next term.")
+                return
+            message = f"Copied {added} selected topic(s) to {target_term.get('name')}."
+            if skipped:
+                message += f" Skipped {skipped} duplicate(s)."
+
+        db.save_curriculum_syllabus(
+            self._loaded_session, self._loaded_class, self._loaded_subject, updated_data
+        )
+        self.data = updated_data
+        self.dirty = False
+        self._update_progress()
+        self.save_state_label.setText(message)
+        self.save_state_label.setStyleSheet(f"color: {theme.SECONDARY_DARK}; font-weight: 600;")
+
     def _set_topic_status(self, term_id, topic_id, status):
         if self._loading:
             return
@@ -918,11 +1194,7 @@ class SyllabusView(QWidget):
         self.btn_save.setEnabled(bool(self.terms))
         self.btn_add_chapter.setEnabled(has_terms)
         self.btn_add_topic.setEnabled(has_terms and kind in ("chapter", "topic"))
-        self.btn_move.setEnabled(
-            bool(selected and kind == "topic" and self.tabs.currentIndex() < len(self.terms) - 1)
-        )
-        self.btn_history.setEnabled(bool(selected and kind == "topic"))
-        self.btn_copy_year.setEnabled(bool(self.terms))
+        self.btn_copy.setEnabled(bool(self.terms))
 
     def save_current_syllabus(self):
         if not self.terms:

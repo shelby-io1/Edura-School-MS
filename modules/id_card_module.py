@@ -27,7 +27,7 @@ from core.widgets import (
 )
 from modules.id_card_render import (
     CardBranding, PHOTO_DIR, clear_photo_cache, is_landscape_class,
-    load_branding, page_count, paint_card,
+    load_branding, page_count, paint_card, populate_asset_combo,
     render_cards_to_pdf, render_cards_to_printer,
 )
 
@@ -241,6 +241,27 @@ class IDCardView(QWidget):
         )
         action_row.addWidget(hint)
         preview_lay.addLayout(action_row)
+
+        auth_row = QHBoxLayout()
+        auth_row.setSpacing(8)
+        lbl_stamp = QLabel("Stamp:")
+        lbl_stamp.setFont(theme.font_small())
+        lbl_stamp.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; font-weight: 600;")
+        self.stamp_combo = QComboBox()
+        self.stamp_combo.setFixedHeight(34)
+        self.stamp_combo.currentIndexChanged.connect(self._on_asset_changed)
+        auth_row.addWidget(lbl_stamp)
+        auth_row.addWidget(self.stamp_combo, 1)
+
+        lbl_sign = QLabel("Signature:")
+        lbl_sign.setFont(theme.font_small())
+        lbl_sign.setStyleSheet(f"color: {theme.TEXT_SECONDARY}; font-weight: 600;")
+        self.signature_combo = QComboBox()
+        self.signature_combo.setFixedHeight(34)
+        self.signature_combo.currentIndexChanged.connect(self._on_asset_changed)
+        auth_row.addWidget(lbl_sign)
+        auth_row.addWidget(self.signature_combo, 1)
+        preview_lay.addLayout(auth_row)
         body_layout.addWidget(preview_card, 3)
 
         list_card = ModernCard()
@@ -301,14 +322,30 @@ class IDCardView(QWidget):
 
     # --------------------------------------------------------------- Data
 
+    def _reload_asset_selectors(self):
+        populate_asset_combo(self.stamp_combo, "stamp", self.stamp_combo.currentData() or "")
+        populate_asset_combo(self.signature_combo, "signature", self.signature_combo.currentData() or "")
+
+    def _current_branding(self) -> CardBranding:
+        return load_branding(
+            stamp_id=str(self.stamp_combo.currentData() or ""),
+            signature_id=str(self.signature_combo.currentData() or ""),
+        )
+
+    def _on_asset_changed(self, *_args):
+        self.branding = self._current_branding()
+        self._sync_preview()
+
     def refresh_data(self):
         """Reload branding and students; called whenever the page is opened."""
-        self.branding = load_branding()
+        self._reload_asset_selectors()
+        self.branding = self._current_branding()
         self.all_students = db.get_all_students()
         self._apply_filters()
 
     def refresh_branding(self):
-        self.branding = load_branding()
+        self._reload_asset_selectors()
+        self.branding = self._current_branding()
         self._sync_preview()
 
     def _schedule_filter(self):
